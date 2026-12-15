@@ -1,0 +1,210 @@
+# KlishtAlasa --- Database Design
+
+**Status:** Proposed logical schema \| **Version:** 0.1 \| **Date:**
+2026-12-15
+
+## 1. Principles
+
+This is a logical baseline for SQLite, SQLAlchemy 2.x, and Alembic---not
+a finalized migration or evidence of implementation.
+
+-   Backend-only database access.
+-   UUID string primary keys.
+-   UTC timestamps; ISO-8601 UTC at API boundaries.
+-   Duration as integer seconds.
+-   Validated string enums.
+-   JSON only for bounded structured data that does not need relational
+    querying.
+-   Enable SQLite foreign keys.
+-   Add indexes for foreign keys and common time-range queries.
+-   Define deletion/retention semantics before destructive operations.
+
+## 2. Core entities
+
+### goals
+
+`id`, `title`, `description?`, `category`, `parent_goal_id?`,
+`priority`, `status`, `target_date?`, `created_at`, `updated_at`.
+
+Categories: Mathematics, English, Japanese, Academic, Discipline. Parent
+goal is optional; hierarchy must not be fixed to a mandatory depth.
+Prevent parent cycles.
+
+### tasks
+
+`id`, `goal_id?`, `title`, `description?`, `status`, `priority`,
+`due_at?`, `scheduled_start?`, `scheduled_end?`, `completed_at?`,
+`created_at`, `updated_at`.
+
+Tasks may be independent of goals. Validate end time after start time.
+
+### activity_events
+
+`id`, `source`, `browser`, `domain`, `started_at`, `ended_at?`,
+`duration_seconds`, `category`, `context_note?`, `goal_id?`,
+`classification_source`, `classification_confidence?`, `created_at`.
+
+Initial source is `browser`. Categories may include learning, research,
+entertainment, communication, other, unclassified. Classification
+source: rule, user, ai, unknown. Avoid full URL, query strings, and page
+title by default. Never collect passwords, messages, keystrokes, or
+screenshots by default.
+
+Recommended indexes: `(started_at)`, `(domain, started_at)`,
+`(goal_id, started_at)`, `(category, started_at)`.
+
+### achievements
+
+`id`, `goal_id?`, `task_id?`, `category`, `title`, `description?`,
+`quantity?`, `unit?`, `score?`, `score_max?`, `achieved_at`,
+`created_at`.
+
+Manual achievements capture completed work/results; they are not
+automatically proof of mastery.
+
+### learning_topics
+
+`id`, `category`, `title`, `description?`, `goal_id?`, `created_at`,
+`updated_at`.
+
+Knowledge tests must be grounded in a topic/material entered or selected
+by the user.
+
+### knowledge_assessments
+
+`id`, `topic_id`, `status`, `difficulty?`, `generated_by`,
+`started_at?`, `completed_at?`, `score?`, `feedback?`, `created_at`.
+
+### assessment_items
+
+`id`, `assessment_id`, `position`, `prompt`,
+`expected_answer_or_rubric?`, `user_answer?`, `score?`, `feedback?`.
+
+A single short assessment is only one evidence point, not definitive
+proof of mastery.
+
+### policies
+
+`id`, `name`, `description?`, `status`, `rule_type`, `rule_config`,
+`schedule_config?`, `created_by`, `approved_at?`, `created_at`,
+`updated_at`.
+
+Only user-approved policies can be active. AI suggestions remain drafts.
+Validate and version `rule_config` on the backend.
+
+### recommendations
+
+`id`, `kind`, `title`, `rationale`, `payload?`, `status`, `created_at`,
+`decided_at?`.
+
+Kinds may include goal, schedule, policy, study, general. Status:
+pending, accepted, edited, rejected, expired. Never execute arbitrary
+AI-generated payloads; map approved types to explicit backend
+operations.
+
+### reports
+
+`id`, `period_start`, `period_end`, `format`, `content`, `generated_at`.
+
+Formats: markdown or json. If report files grow large, consider
+filesystem storage with metadata in SQLite later; not required
+initially.
+
+## 3. Workspace, Job, and permission model
+
+The product context defines Jobs, Workspaces, and hybrid permissions.
+The full generic resource permission model needs validation against MVP
+use cases before implementation.
+
+Possible minimal entities: - `workspaces`: id, name, description,
+created_at. - `ai_jobs`: id, name, instructions, status, created_at,
+updated_at. - `workspace_permissions`: workspace_id, subject_type,
+subject_id, permission, created_at. - `resource_permissions`:
+resource_type, resource_id, subject_type, subject_id, permission,
+effect, created_at, expires_at. - `permission_grants`: scope, grant_type
+(one_time/temporary/permanent), granted_at, expires_at, revoked_at.
+
+Do not implement arbitrary resource permissions until resource types and
+real MVP workflows are defined. AI Job instructions are not
+authorization. Biasa/Malas modes are not permission levels.
+
+## 4. Audit and settings
+
+Consider `audit_events`: `id`, `actor_type`, `actor_id?`, `action`,
+`resource_type?`, `resource_id?`, `outcome`, `occurred_at`,
+`minimal_metadata?`.
+
+Log security-sensitive and user-authorized actions, but never secrets or
+unnecessary page content. Secrets belong in environment variables or an
+OS-appropriate secret store, not ordinary settings rows.
+
+## 5. Relationships
+
+``` mermaid
+erDiagram
+ GOALS ||--o{ GOALS : parent
+ GOALS ||--o{ TASKS : contains
+ GOALS ||--o{ ACTIVITY_EVENTS : associated
+ GOALS ||--o{ ACHIEVEMENTS : supports
+ TASKS ||--o{ ACHIEVEMENTS : evidence
+ LEARNING_TOPICS ||--o{ KNOWLEDGE_ASSESSMENTS : assessed
+ KNOWLEDGE_ASSESSMENTS ||--o{ ASSESSMENT_ITEMS : contains
+```
+
+Conceptual only; finalize optionality and `ON DELETE` behavior in
+migrations.
+
+## 6. Integrity rules
+
+-   End timestamp cannot precede start timestamp.
+-   Duration is non-negative.
+-   `score_max`, when present, is greater than zero.
+-   Score follows the selected scoring model.
+-   Assessment item position is unique per assessment.
+-   Active policy requires approval and valid configuration.
+-   Accepted recommendation requires decision timestamp.
+-   Goal hierarchy cannot contain cycles.
+-   Use transactions for related updates.
+-   Foreign-key enforcement is enabled for SQLite connections.
+
+## 7. Retention and deletion
+
+Retention periods are undecided. Define defaults for activity and report
+retention before implementation. Provide user-controlled export and
+deletion. Deleting a goal must not silently erase historical
+activity/achievement evidence; choose `RESTRICT`, `SET NULL`, or
+archival behavior per relationship.
+
+## 8. Migration sequence
+
+1.  SQLAlchemy base, session lifecycle, SQLite configuration.
+2.  Alembic setup and empty-database migration test.
+3.  Goals and tasks.
+4.  Activity events and ingestion.
+5.  Achievements and learning topics.
+6.  Assessments.
+7.  Policies and audit.
+8.  Recommendations and reports.
+9.  Workspace/Job/permission tables only to the extent needed by MVP.
+
+## 9. Decisions required before schema freeze
+
+-   Whether generic Workspace/Job/resource permissions are first-MVP
+    scope.
+-   URL/title retention and redaction policy.
+-   Activity event start/end reconciliation.
+-   Retention periods and deletion semantics.
+-   Final enum values.
+-   Assessment scoring/rubric.
+-   Report storage vs on-demand generation.
+-   Whether reminders need separate entities beyond scheduled tasks.
+
+## 10. Acceptance criteria
+
+-   Every schema change is an Alembic migration.
+-   Backend owns all database reads/writes.
+-   Activity, Achievement, Knowledge are distinct.
+-   Foreign keys and constraints are tested.
+-   UTC timestamps are consistent.
+-   Sensitive browser content is not collected by default.
+-   Empty-database migration is tested.
