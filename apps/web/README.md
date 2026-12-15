@@ -1,0 +1,71 @@
+# KlishtAlasa Web (frontend)
+
+React + TypeScript + Vite + Tailwind CSS + shadcn/ui-compatible shell, React Router, and TanStack Query.
+Baseline docs: `docs/ARCHITECTURE.md`, `docs/API.md`, `docs/DATABASE.md`, `docs/ROADMAP.md`.
+
+Status: **bootstrap only**. Provides the application shell, reusable layout panels, environment configuration, typed API client wrapper, and placeholder routes for Dashboard (`/`) and Schedule (`/schedule`).
+
+## Requirements
+
+- Node.js 20+ (verified with Node `v26.15.0` / npm `12.2.3`)
+
+## Setup
+
+Run all commands from `apps/web/`:
+
+```bash
+npm install
+cp .env.example .env               # Windows: copy .env.example .env
+```
+
+## Run
+
+```bash
+npm run dev
+```
+
+The development server listens on `http://127.0.0.1:5173`.
+
+## Build & Quality Checks
+
+```bash
+npm run typecheck
+npm run lint
+npm run test
+npm run build
+```
+
+## Environment Configuration
+
+Vite exposes variables prefixed with `VITE_` (see `.env.example`):
+
+- `VITE_API_BASE_URL` — Base URL for the FastAPI backend API (default: `http://127.0.0.1:8000/api/v1`).
+
+Never commit `.env` or secrets.
+
+## Directory Layout
+
+```text
+apps/web/
+├── public/                 Static assets (favicon)
+├── src/
+│   ├── app/                App providers and router configuration
+│   ├── components/
+│   │   ├── layout/         AppShell, PageHeader, WorkspacePanel, EmptyPanelState
+│   │   └── ui/             shadcn/ui-compatible primitives (Badge, Button, Card, Separator)
+│   ├── features/
+│   │   ├── dashboard/      Placeholder panels for Today Activities, Reminders, To-do List, Detail
+│   │   └── schedule/       Placeholder panels for Templates, Schedule Timeline, Summary
+│   ├── hooks/              Reusable React hooks
+│   ├── lib/                env config, apiRequest client, QueryClient, cn() utility
+│   ├── pages/              Route-level page components (DashboardPage, SchedulePage, NotFoundPage)
+│   ├── styles/             Tailwind CSS v4 + shadcn/ui CSS variables (globals.css)
+│   ├── test/               Vitest setup
+│   ├── types/              Shared API contract types
+│   └── main.tsx            Application entrypoint
+├── components.json         shadcn/ui CLI configuration
+├── index.html
+├── package.json
+├── tsconfig.json
+└── vite.config.ts
+```

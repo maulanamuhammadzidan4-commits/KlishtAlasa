@@ -1,0 +1,61 @@
+import { render, screen } from "@testing-library/react";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { describe, expect, it } from "vitest";
+
+import { AppProviders } from "@/app/providers";
+import { appRoutes } from "@/app/router";
+import { env } from "@/lib/env";
+
+function renderRoute(initialEntry: string) {
+  const memoryRouter = createMemoryRouter(appRoutes, {
+    initialEntries: [initialEntry],
+  });
+
+  return render(
+    <AppProviders>
+      <RouterProvider router={memoryRouter} />
+    </AppProviders>,
+  );
+}
+
+describe("KlishtAlasa frontend bootstrap", () => {
+  it("renders the Dashboard route with all approved layout sections", () => {
+    renderRoute("/");
+
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Dashboard" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Today Activities")).toBeInTheDocument();
+    expect(screen.getByText("Reminders")).toBeInTheDocument();
+    expect(screen.getByText("To-do List")).toBeInTheDocument();
+    expect(screen.getByText("Detail Panel")).toBeInTheDocument();
+  });
+
+  it("renders the Schedule route with templates, timeline, and summary panels", () => {
+    renderRoute("/schedule");
+
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Schedule" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Templates")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 3, name: "Schedule" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Summary")).toBeInTheDocument();
+  });
+
+  it("renders the fallback route for unknown paths", () => {
+    renderRoute("/unknown-route");
+
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Not Found" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Return to Dashboard" }),
+    ).toHaveAttribute("href", "/");
+  });
+
+  it("defaults the backend API base URL to the local FastAPI v1 prefix", () => {
+    expect(env.apiBaseUrl).toBe("http://127.0.0.1:8000/api/v1");
+  });
+});
