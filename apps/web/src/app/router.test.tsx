@@ -25,10 +25,23 @@ describe("KlishtAlasa frontend bootstrap", () => {
     expect(
       screen.getByRole("heading", { level: 1, name: "Dashboard" }),
     ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Goals" })).toHaveAttribute(
+      "href",
+      "/goals",
+    );
     expect(screen.getByText("Today Activities")).toBeInTheDocument();
     expect(screen.getByText("Reminders")).toBeInTheDocument();
     expect(screen.getByText("To-do List")).toBeInTheDocument();
     expect(screen.getByText("Detail Panel")).toBeInTheDocument();
+  });
+
+  it("renders the Goals route", () => {
+    renderRoute("/goals");
+
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Goals" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Goal List")).toBeInTheDocument();
   });
 
   it("renders the Schedule route with templates, timeline, and summary panels", () => {
