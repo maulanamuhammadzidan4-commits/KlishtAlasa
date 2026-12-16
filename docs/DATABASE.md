@@ -53,6 +53,33 @@ screenshots by default.
 Recommended indexes: `(started_at)`, `(domain, started_at)`,
 `(goal_id, started_at)`, `(category, started_at)`.
 
+#### activity_events: implemented (migration `0002`)
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | String(36) PK | UUID string |
+| `event_id` | String(36), NOT NULL | client UUID (canonical lowercase), **unique index** = idempotency key |
+| `source` | String(20) | `browser` (CHECK) |
+| `browser` | String(32) | validated identifier |
+| `domain` | String(253) | normalized bare hostname, length CHECK 1--253 |
+| `started_at`, `ended_at` | UTCDateTime | stored as naive UTC, returned as aware UTC; CHECK `ended_at > started_at` |
+| `duration_seconds` | Integer | backend-computed, CHECK `>= 0` |
+| `category` | String(20) | `learning`, `research`, `entertainment`, `communication`, `other`, `unclassified` (CHECK) |
+| `classification_source` | String(20) | `rule`, `user`, `unknown` (CHECK) |
+| `created_at` | UTCDateTime | server time |
+
+Indexes: unique `ix_activity_events_event_id`, `ix_activity_events_started_at`,
+`ix_activity_events_domain_started_at`, `ix_activity_events_category_started_at`.
+
+Deviations from the logical baseline above: no `context_note` and no
+`goal_id` (not in this task's scope, no foreign key to goals, so goal
+deletion semantics are unaffected); `ended_at` is NOT NULL (only completed
+intervals are accepted); `classification_confidence` is omitted because the
+deterministic rule classifier has no real confidence value; classification
+source `ai` is not allowed yet (rule/user/unknown only). There is no URL,
+query string, title or content column, by design. Retention and deletion of
+activity data are still undecided (no delete endpoint exists).
+
 ### achievements
 
 `id`, `goal_id?`, `task_id?`, `category`, `title`, `description?`,

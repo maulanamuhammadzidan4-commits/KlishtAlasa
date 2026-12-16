@@ -11,9 +11,12 @@ Status: Goal Management is implemented. Endpoints:
 | GET, POST | `/api/v1/goals` |
 | GET, PATCH | `/api/v1/goals/{goal_id}` |
 | POST | `/api/v1/goals/{goal_id}/archive` |
+| POST | `/api/v1/extension/activity-events` (extension token required) |
+| GET | `/api/v1/activities`, `/api/v1/activities/summary` |
+| PATCH | `/api/v1/activities/{activity_id}/classification` |
 
-Behaviour details and error codes: `docs/API.md` (Goals). Tasks, Activity Monitor, AI and
-authentication are not implemented yet.
+Behaviour details and error codes: `docs/API.md` (Goals). Activity Monitor backend: see `docs/API.md` (Browser activity). Tasks, AI and
+user authentication are not implemented yet; only extension ingestion is token-protected.
 
 ## Requirements
 

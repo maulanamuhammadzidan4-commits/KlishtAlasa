@@ -74,9 +74,11 @@ Recommended HTTP status codes:
   403    Authenticated but not permitted
   404    Resource not found
   409    Conflict/state transition conflict
+  413    Request body too large (activity ingestion)
   422    Request validation failure
   429    Rate limit exceeded
   500    Unexpected server error
+  503    Feature not configured (extension ingestion)
 
 Never expose stack traces, secrets, local file paths, or database
 internals in client-facing errors.
@@ -176,26 +178,202 @@ Validate goal references and scheduled interval ordering.
   PATCH                   `/api/v1/activities/{activity_id}/classification`   Correct classification
   ---------------------------------------------------------------------------------------------------
 
-Ingestion example:
+#### Browser activity: implemented behaviour (backend v0.3)
+
+Observed **foreground browser time** only: one event is one completed
+interval in which a domain's tab was active in a focused window. The
+extension detects tab/window changes; the backend receives finished
+intervals. Duration is an *observation*, not proof of attention or effective
+study. No idle detection and no desktop-wide monitoring.
+
+**Privacy.** Only `browser`, `domain`, start/end timestamps, duration,
+category and classification source are stored. Full URLs, query strings,
+page titles, page content, credentials, messages, keystrokes, screenshots and
+clipboard data have no field in the API or database. Request bodies use
+`extra="forbid"`, so a client sending `url` or `title` gets `422` and nothing
+is stored.
+
+##### `POST /api/v1/extension/activity-events` (extension auth required)
+
+Request (max 100 events, body max 64 KiB):
 
 ``` json
 {
   "events": [
     {
-      "event_id": "client-generated-uuid",
+      "event_id": "0b6f6f0e-5d6f-4a53-9a43-0a5a3f7b6c11",
       "browser": "firefox",
-      "domain": "example.org",
-      "started_at": "2026-12-15T09:00:00Z",
-      "ended_at": "2026-12-15T09:12:00Z",
-      "duration_seconds": 720
+      "domain": "khanacademy.org",
+      "started_at": "2026-12-16T09:00:00Z",
+      "ended_at": "2026-12-16T09:12:00Z"
     }
   ]
 }
 ```
 
-Treat `event_id` as an idempotency key. Validate payload size,
-timestamps, domain, and duration. Do not ingest page content or
-credentials.
+Response `200`:
+
+``` json
+{ "data": { "received": 1, "accepted": 1, "duplicates": 0 } }
+```
+
+Validation (any failure rejects the **whole** batch with `422`, nothing is
+stored):
+
+- `events`: 1--100 items (empty batch -> `422`; 101 -> `422`).
+- `event_id`: valid UUID.
+- `browser`: lowercase identifier `^[a-z][a-z0-9-]{1,31}$` (e.g. `firefox`,
+  `chrome`); trimmed and lowercased.
+- `domain`: bare hostname only. Trimmed, lowercased, one trailing dot
+  removed, IDN converted to punycode. Rejected: scheme, port, path, query,
+  userinfo, whitespace, single-label names such as `localhost`, IP
+  addresses, labels over 63 chars, total over 253 chars. `www.` is **not**
+  stripped.
+- `started_at`, `ended_at`: ISO-8601 **strings with a timezone offset**
+  (naive, numeric and non-string values -> `422`). Stored as UTC.
+- `ended_at` must be after `started_at`; an interval longer than 24 hours is
+  rejected as implausible (extension should split sessions).
+- `duration_seconds` is **not accepted**. The backend computes
+  `floor(ended_at - started_at)` in whole seconds.
+- Unknown fields (including `url`, `title`, `duration_seconds`) -> `422`.
+
+Idempotency (`event_id` is the idempotency key):
+
+- Same `event_id` and same payload (`browser`, `domain`, `started_at`,
+  `ended_at`, compared after normalization) -> counted in `duplicates`, no
+  new row, no change. Safe to retry any batch.
+- Same `event_id` with a **different** payload -> `409 CONFLICT` for the whole
+  batch; nothing is stored, the stored event is unchanged. The error `details`
+  name the offending index, e.g. `events.0.event_id`.
+- The same `event_id` repeated inside one batch follows the same rules.
+- A user's manual classification correction does not make a later identical
+  retry a conflict, and the retry never overwrites the correction.
+- Because batches are atomic, the extension must drop events that are
+  permanently invalid (`422`) instead of retrying them forever, or one bad
+  event will block the rest of its batch.
+
+Errors: `401` missing/invalid token, `403` host/origin not allowed, `409`
+conflict, `413` body too large, `422` validation, `503` ingestion not
+configured (no token set).
+
+##### `GET /api/v1/activities`
+
+Query: `start_at`, `end_at` (timezone-aware ISO-8601; both optional),
+`category`, `domain` (exact match after normalization), `limit` (1--100,
+default 50), `offset` (>= 0, default 0). Events are attributed to a period by
+their **start** time: `start_at <= started_at < end_at` (no clipping of events
+that cross the boundary). `end_at <= start_at` -> `422`. Order:
+`started_at` descending, `id` ascending as tie-breaker. Standard list
+envelope:
+
+``` json
+{
+  "data": [
+    {
+      "id": "7d0c8c0e-9a53-4b64-8d0e-6a1b7a0d3c11",
+      "event_id": "0b6f6f0e-5d6f-4a53-9a43-0a5a3f7b6c11",
+      "source": "browser",
+      "browser": "firefox",
+      "domain": "khanacademy.org",
+      "started_at": "2026-12-16T09:00:00Z",
+      "ended_at": "2026-12-16T09:12:00Z",
+      "duration_seconds": 720,
+      "category": "learning",
+      "classification_source": "rule",
+      "created_at": "2026-12-16T09:12:05.123456Z"
+    }
+  ],
+  "meta": { "limit": 50, "offset": 0, "total": 1 }
+}
+```
+
+##### `GET /api/v1/activities/summary`
+
+Query: `start_at`, `end_at` (**both required**, timezone-aware, `end_at` after
+`start_at`), `domain_limit` (1--100, default 20). Same period semantics as the
+list. All timestamps in the response are UTC.
+
+``` json
+{
+  "data": {
+    "period": { "start_at": "2026-12-16T00:00:00Z", "end_at": "2026-12-17T00:00:00Z" },
+    "total_observed_duration_seconds": 3960,
+    "event_count": 5,
+    "by_category": [
+      { "category": "learning", "duration_seconds": 2700, "event_count": 3 },
+      { "category": "research", "duration_seconds": 0, "event_count": 0 }
+    ],
+    "by_domain": [
+      { "domain": "khanacademy.org", "duration_seconds": 2100, "event_count": 2 }
+    ],
+    "domain_count": 4
+  }
+}
+```
+
+`by_category` always lists all six categories (zeros included).
+`by_domain` is sorted by duration descending then domain, truncated to
+`domain_limit`; `domain_count` is the total number of distinct domains.
+`period` echoes the requested range converted to UTC. The summary is computed
+on request (no caching). "Observed duration" is foreground browser time, not
+effective study time.
+
+##### `PATCH /api/v1/activities/{activity_id}/classification`
+
+Body `{"category": "learning"}` (one of `learning`, `research`,
+`entertainment`, `communication`, `other`, `unclassified`; no other fields
+allowed). Sets `classification_source` to `user` and returns the updated
+activity as `{"data": {...}}`. Errors: `404` unknown activity, `422`
+invalid category/body/ID. The correction applies to **that one event only**;
+other events of the same domain, past or future, are not changed.
+
+##### Classification
+
+Deterministic, domain-based, no AI. A domain matches a rule if it equals a
+rule domain or is a subdomain of it (longest match wins; `notkhanacademy.org`
+does not match `khanacademy.org`). Match -> category from the rule,
+`classification_source` `rule`. No match -> `unclassified` with source
+`unknown`. The rules live in `app/services/classification.py`
+(`DOMAIN_RULES`): a deliberately small list of single-purpose sites. Limits:
+domain-level only (paths are never stored, so multi-purpose sites such as
+video or social platforms are left `unclassified`); `other` is only ever set
+by the user; changing a rule does not reclassify stored events; the user's
+corrections are not turned into rules.
+
+##### Extension authentication
+
+Ingestion is privileged. CORS is not authentication and is unchanged.
+
+1. Generate a secret (>= 32 characters) and set it on the backend:
+   `python -c "import secrets; print(secrets.token_urlsafe(32))"` ->
+   `KLISHTALASA_EXTENSION_TOKEN=<secret>` in the environment or `.env`.
+   A shorter value stops the app at startup; unset or blank disables
+   ingestion (`503`, never open).
+2. The extension stores the same secret in its own extension storage (entered
+   once in its options page) and sends it on every request:
+   `Authorization: Bearer <secret>`.
+3. Server checks, in order: token configured (`503`); `Host` header is in
+   `KLISHTALASA_EXTENSION_ALLOWED_HOSTS` (default `127.0.0.1`, `localhost`,
+   `[::1]`) -> else `403` (DNS-rebinding protection); `Origin`, if present, is
+   in `KLISHTALASA_EXTENSION_ALLOWED_ORIGINS` (default empty; e.g.
+   `["moz-extension://<extension-uuid>"]`) -> else `403`, so ordinary web pages
+   and the frontend origin cannot call it even with a leaked token; bearer
+   token compared in constant time -> else `401` with
+   `WWW-Authenticate: Bearer`.
+4. The token is never logged, never returned and is hidden from settings
+   `repr`.
+
+The extension is expected to run its requests from its background context
+(host permission for `http://127.0.0.1:8000/*`); the backend must stay bound
+to loopback.
+
+Known limitations: manual token copy (no pairing flow yet); one shared secret
+with no rotation or revocation besides changing the env var and restarting;
+no rate limiting; the user-facing endpoints (`GET /activities`, `/summary`,
+`PATCH .../classification`) have no authentication yet, as with Goals, and
+rely on loopback binding. Smallest safe follow-up: a pairing endpoint that
+issues a per-install token (stored hashed) after explicit user approval in the
+web UI, plus a user session for the user-facing endpoints.
 
 ### Achievements
 
@@ -335,7 +513,8 @@ arbitrary local web pages.
     revoked.
 
 The exact local auth/pairing protocol is still an implementation
-decision.
+decision; an interim shared-token mechanism exists for extension ingestion
+only (see Browser activity).
 
 ## 6. Contract ownership and change control
 

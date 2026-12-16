@@ -24,6 +24,7 @@ _HTTP_CODES = {
     404: "NOT_FOUND",
     405: "METHOD_NOT_ALLOWED",
     409: "CONFLICT",
+    413: "PAYLOAD_TOO_LARGE",
     422: "VALIDATION_ERROR",
     429: "RATE_LIMITED",
 }
@@ -120,3 +121,8 @@ def register_exception_handlers(app: FastAPI) -> None:
             status_code=500,
             content=error_body("INTERNAL_ERROR", "An unexpected error occurred."),
         )
+
+
+class ServiceUnavailableError(ApiError):
+    status_code = 503
+    code = "SERVICE_UNAVAILABLE"

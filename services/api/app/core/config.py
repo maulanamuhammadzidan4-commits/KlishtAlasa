@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import field_validator
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -33,6 +33,43 @@ class Settings(BaseSettings):
     # Explicit allowlist only. CORS is a browser safeguard, NOT authentication.
     # Env var must be a JSON list, e.g. ["http://127.0.0.1:5173"].
     cors_allowed_origins: list[str] = ["http://127.0.0.1:5173"]
+
+    # --- Browser extension ingestion (docs/API.md, "Extension authentication") ---
+    # Shared secret for POST /extension/*. Unset => ingestion is disabled (503).
+    # Generate: python -c "import secrets; print(secrets.token_urlsafe(32))"
+    extension_token: SecretStr | None = None
+    # Host header allowlist (DNS-rebinding protection) for extension endpoints.
+    extension_allowed_hosts: list[str] = ["127.0.0.1", "localhost", "[::1]"]
+    # Origins a browser may send with extension requests, e.g.
+    # ["moz-extension://<uuid>"]. A request without an Origin header (non-browser
+    # client) is accepted if the token is valid; a request with an Origin that is
+    # not listed here is always rejected.
+    extension_allowed_origins: list[str] = []
+
+    @field_validator("extension_token")
+    @classmethod
+    def _validate_extension_token(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
+        secret = value.get_secret_value().strip()
+        if not secret:
+            return None  # blank env var == not configured
+        if len(secret) < 32:
+            raise ValueError("KLISHTALASA_EXTENSION_TOKEN must be at least 32 characters.")
+        return SecretStr(secret)
+
+    @field_validator("extension_allowed_hosts")
+    @classmethod
+    def _normalize_hosts(cls, value: list[str]) -> list[str]:
+        return [h.strip().lower() for h in value if h.strip()]
+
+    @field_validator("extension_allowed_origins")
+    @classmethod
+    def _normalize_ext_origins(cls, value: list[str]) -> list[str]:
+        cleaned = [o.strip().rstrip("/") for o in value if o.strip()]
+        if any("*" in o for o in cleaned):
+            raise ValueError("Wildcard extension origins are not allowed.")
+        return cleaned
 
     @field_validator("cors_allowed_origins")
     @classmethod

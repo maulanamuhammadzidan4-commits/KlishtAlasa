@@ -43,7 +43,7 @@ def test_upgrade_from_empty_database(db_path):
     with sqlite3.connect(db_path) as conn:
         version = conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
         cols = {r[1] for r in conn.execute("PRAGMA table_info(goals)")}
-    assert version == "0001"
+    assert version == "0002"  # current head
     assert cols == {
         "id", "title", "description", "category", "parent_goal_id",
         "priority", "status", "target_date", "created_at", "updated_at",
@@ -94,4 +94,68 @@ def test_downgrade_and_reupgrade(db_path):
     assert alembic(db_path, "downgrade", "base").returncode == 0
     assert "goals" not in tables(db_path)
     assert alembic(db_path, "upgrade", "head").returncode == 0
+    assert "goals" in tables(db_path)
+
+
+# ---------- activity_events (0002) ----------
+
+def test_upgrade_from_0001_preserves_goals_and_adds_activity_events(db_path):
+    assert alembic(db_path, "upgrade", "0001").returncode == 0
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO goals (id, title, category, priority, status, created_at, updated_at) "
+            "VALUES ('g1', 't', 'english', 2, 'active', '2026-01-01 00:00:00', '2026-01-01 00:00:00')"
+        )
+    assert "activity_events" not in tables(db_path)
+
+    result = alembic(db_path, "upgrade", "head")
+    assert result.returncode == 0, result.stderr
+    assert "activity_events" in tables(db_path)
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("SELECT count(*) FROM goals").fetchone()[0] == 1
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(activity_events)")}
+        indexes = {r[1] for r in conn.execute("PRAGMA index_list(activity_events)")}
+    assert cols == {
+        "id", "event_id", "source", "browser", "domain", "started_at", "ended_at",
+        "duration_seconds", "category", "classification_source", "created_at",
+    }
+    assert {
+        "ix_activity_events_event_id", "ix_activity_events_started_at",
+        "ix_activity_events_domain_started_at", "ix_activity_events_category_started_at",
+    } <= indexes
+
+
+def test_activity_events_constraints_enforced(db_path):
+    assert alembic(db_path, "upgrade", "head").returncode == 0
+    ts = "2026-12-16 09:00:00"
+    with sqlite3.connect(db_path) as conn:
+
+        def insert(**kw):
+            row = dict(
+                id="a", event_id="e", source="browser", browser="firefox", domain="example.org",
+                started_at=ts, ended_at="2026-12-16 09:10:00", duration_seconds=600,
+                category="other", classification_source="rule", created_at=ts,
+            )
+            row.update(kw)
+            cols = ", ".join(row)
+            marks = ", ".join("?" for _ in row)
+            conn.execute(f"INSERT INTO activity_events ({cols}) VALUES ({marks})", list(row.values()))
+
+        insert()
+        for bad in (
+            dict(id="b1", event_id="e1", category="gaming"),
+            dict(id="b2", event_id="e2", classification_source="ai"),
+            dict(id="b3", event_id="e3", source="desktop"),
+            dict(id="b4", event_id="e4", duration_seconds=-1),
+            dict(id="b5", event_id="e5", ended_at=ts),  # ended == started
+            dict(id="b6", event_id="e"),  # duplicate event_id
+        ):
+            with pytest.raises(sqlite3.IntegrityError):
+                insert(**bad)
+
+
+def test_downgrade_to_0001_removes_only_activity_events(db_path):
+    assert alembic(db_path, "upgrade", "head").returncode == 0
+    assert alembic(db_path, "downgrade", "0001").returncode == 0
+    assert "activity_events" not in tables(db_path)
     assert "goals" in tables(db_path)

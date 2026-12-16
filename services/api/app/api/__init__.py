@@ -1,7 +1,9 @@
 from fastapi import APIRouter
 
-from app.api import goals, health
+from app.api import activities, goals, health
 
 api_router = APIRouter()
 api_router.include_router(health.router)
 api_router.include_router(goals.router)
+api_router.include_router(activities.extension_router)
+api_router.include_router(activities.router)
