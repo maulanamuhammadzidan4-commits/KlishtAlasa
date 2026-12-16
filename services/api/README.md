@@ -3,7 +3,17 @@
 FastAPI + SQLAlchemy 2.x + Alembic + Pydantic v2 + SQLite. Local-first, single-user.
 Baseline docs: `docs/ARCHITECTURE.md`, `docs/DATABASE.md`, `docs/API.md`, `docs/ROADMAP.md`.
 
-Status: **bootstrap only**. The only endpoint is `GET /api/v1/health`. No models or migrations yet.
+Status: Goal Management is implemented. Endpoints:
+
+| Method | Path |
+|---|---|
+| GET | `/api/v1/health` |
+| GET, POST | `/api/v1/goals` |
+| GET, PATCH | `/api/v1/goals/{goal_id}` |
+| POST | `/api/v1/goals/{goal_id}/archive` |
+
+Behaviour details and error codes: `docs/API.md` (Goals). Tasks, Activity Monitor, AI and
+authentication are not implemented yet.
 
 ## Requirements
 
@@ -59,16 +69,27 @@ alembic revision --autogenerate -m "describe change"   # future use, once models
 
 Every schema change must be an Alembic migration (see `docs/DATABASE.md`).
 
+Current revisions: `0001` creates the `goals` table. To start from a fresh database, delete the
+SQLite file (default `data/klishtalasa.db`) and run `alembic upgrade head`. `alembic check`
+verifies that models and migrations agree.
+
+## CORS (frontend)
+
+Only origins listed in `KLISHTALASA_CORS_ALLOWED_ORIGINS` (JSON list, default
+`["http://127.0.0.1:5173"]`) may call the API from a browser. `*` is rejected at startup. Note
+that `http://localhost:5173` is a different origin from `http://127.0.0.1:5173`; add it
+explicitly only if you serve the frontend from it. CORS is not authentication.
+
 ## Layout
 
 ```
 app/
   main.py        FastAPI app factory
-  core/config.py Settings
-  api/           Routers (health only)
-  schemas/       Pydantic request/response schemas
-  models/        ORM models (none yet)
-  services/      Business logic (none yet)
+  core/          Settings, error envelope handlers
+  api/           Routers (health, goals)
+  schemas/       Pydantic request/response schemas and envelopes
+  models/        ORM models (Goal)
+  services/      Business logic (goals)
   db/session.py  Engine, session factory, declarative Base, SQLite FK pragma
 alembic/         Migration environment
 tests/           Pytest suite

@@ -39,7 +39,7 @@ Settings. - Add Pytest and frontend test/lint/build commands. - Add
 environment examples without secrets.
 
 Acceptance: - Fresh clone follows documented setup. - Frontend
-starts/builds. - Backend starts and `/health` responds. - Empty database
+starts/builds. - Backend starts and `/api/v1/health` responds. - Empty database
 migration succeeds. - No secrets are committed.
 
 ### M1 --- Core API and data contracts

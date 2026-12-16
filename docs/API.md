@@ -87,7 +87,7 @@ internals in client-facing errors.
 
   Method   Path               Purpose
   -------- ------------------ ------------------------------
-  GET      `/health`          Process health
+  GET      `/api/v1/health`   Process health (no database access)
   GET      `/api/v1/status`   Readiness and feature status
 
 ### Goals
@@ -115,6 +115,39 @@ Create example:
 
 Validate category and parent references. AI suggestions must use
 recommendation/approval flow and must not silently mutate goals.
+
+#### Goals: implemented behaviour (backend v0.2)
+
+- **Fields:** `id` (UUID), `title` (required, trimmed, 1--120 chars),
+  `description` (optional, max 2000), `category` (`mathematics`,
+  `english`, `japanese`, `academic`, `discipline`), `parent_goal_id`
+  (optional UUID), `priority` (integer 1--3, default `2` when omitted),
+  `status` (`active`, `completed`, `archived`; always `active` on
+  create), `target_date` (optional `YYYY-MM-DD`), `created_at` and
+  `updated_at` (UTC, ISO-8601 with `Z`).
+- **Responses:** single goal `{"data": {...}}`; list
+  `{"data": [...], "meta": {"limit", "offset", "total"}}`. `POST`
+  returns `201`.
+- **List:** optional `category` and `status` filters (no default status
+  filter: archived goals are included unless filtered). `limit`
+  1--100 (default 50), `offset` >= 0. Order: newest `created_at` first,
+  `id` as tiebreaker.
+- **PATCH:** omitted fields are unchanged. `description`,
+  `parent_goal_id` and `target_date` accept `null` to clear; `title`,
+  `category`, `priority` and `status` cannot be `null`. An empty body
+  or unknown/immutable fields (`id`, `created_at`, ...) return `422`.
+- **Archive:** `POST .../archive` sets `status` to `archived` and
+  returns the goal. Archiving an already archived goal returns `409`.
+  Goals are never deleted; no delete endpoint exists.
+- **Hierarchy errors:** nonexistent parent -> `422` (`VALIDATION_ERROR`,
+  field `parent_goal_id`); a goal as its own parent, or any change that
+  creates a cycle -> `400` (`INVALID_OPERATION`).
+- **Error codes in use:** `VALIDATION_ERROR` (422), `INVALID_OPERATION`
+  (400), `NOT_FOUND` (404), `METHOD_NOT_ALLOWED` (405), `CONFLICT`
+  (409), `INTERNAL_ERROR` (500).
+- **CORS:** only origins in `KLISHTALASA_CORS_ALLOWED_ORIGINS`
+  (default `http://127.0.0.1:5173`); no wildcard, no credentials. CORS
+  is a browser safeguard and is not authentication.
 
 ### Tasks
 
