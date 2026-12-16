@@ -92,17 +92,32 @@ def _ingest_once(db: Session, events: list[ActivityEventIn]) -> IngestResult:
     return IngestResult(received=len(events), accepted=len(to_insert), duplicates=duplicates)
 
 
+def _is_event_id_unique_violation(exc: IntegrityError) -> bool:
+    """True only for a unique violation on ``event_id`` (the concurrent-insert race).
+
+    Any other integrity failure (CHECK, NOT NULL, ...) is a real error and must
+    not be retried or reported as a successful retry.
+    """
+    message = str(exc.orig).lower()
+    return "event_id" in message and ("unique" in message or "duplicate" in message)
+
+
 def ingest_events(db: Session, events: list[ActivityEventIn]) -> IngestResult:
     """Store a validated batch atomically and idempotently.
 
     All-or-nothing: any conflict aborts the whole batch before anything is
-    written. A concurrent insert of the same event_id (unique violation) is
-    resolved by retrying once, so it is then seen as a duplicate or conflict.
+    written. If a concurrent request inserted the same event_id between our
+    lookup and commit (unique violation on event_id), the transaction is rolled
+    back and retried once: the retry then sees the committed row and reports a
+    duplicate (identical payload) or a 409 conflict (different payload).
+    Other integrity errors propagate (500) and store nothing.
     """
     try:
         return _ingest_once(db, events)
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
+        if not _is_event_id_unique_violation(exc):
+            raise
         return _ingest_once(db, events)
 
 

@@ -44,7 +44,9 @@ def require_extension_auth(
         raise HTTPException(status_code=403)
 
     origin = request.headers.get("origin")
-    if origin is not None and origin.rstrip("/") not in settings.extension_allowed_origins:
+    # Exact match: browsers never send a trailing slash or path in Origin, so an
+    # empty, "null" or otherwise malformed value simply fails the allowlist.
+    if origin is not None and origin not in settings.extension_allowed_origins:
         raise HTTPException(status_code=403)
 
     authorization = request.headers.get("authorization", "")

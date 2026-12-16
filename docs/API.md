@@ -342,38 +342,141 @@ corrections are not turned into rules.
 
 ##### Extension authentication
 
-Ingestion is privileged. CORS is not authentication and is unchanged.
+Ingestion is privileged. CORS is **not** authentication: it only tells a
+browser which pages may read responses, and it is unchanged by this feature.
+Authentication is the token plus the Host and Origin checks below.
 
-1. Generate a secret (>= 32 characters) and set it on the backend:
-   `python -c "import secrets; print(secrets.token_urlsafe(32))"` ->
-   `KLISHTALASA_EXTENSION_TOKEN=<secret>` in the environment or `.env`.
+Setup (all manual; there is no automatic pairing or token rotation):
+
+1. **Create the secret** (>= 32 characters) and set it on the backend as
+   `KLISHTALASA_EXTENSION_TOKEN` in the environment or an untracked `.env`:
+   `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
    A shorter value stops the app at startup; unset or blank disables
-   ingestion (`503`, never open).
-2. The extension stores the same secret in its own extension storage (entered
-   once in its options page) and sends it on every request:
-   `Authorization: Bearer <secret>`.
-3. Server checks, in order: token configured (`503`); `Host` header is in
-   `KLISHTALASA_EXTENSION_ALLOWED_HOSTS` (default `127.0.0.1`, `localhost`,
-   `[::1]`) -> else `403` (DNS-rebinding protection); `Origin`, if present, is
-   in `KLISHTALASA_EXTENSION_ALLOWED_ORIGINS` (default empty; e.g.
-   `["moz-extension://<extension-uuid>"]`) -> else `403`, so ordinary web pages
-   and the frontend origin cannot call it even with a leaked token; bearer
-   token compared in constant time -> else `401` with
-   `WWW-Authenticate: Bearer`.
-4. The token is never logged, never returned and is hidden from settings
-   `repr`.
+   ingestion (`503`, never open). Never commit the value.
+2. **Enter the same secret in the extension** (its options page, stored in
+   extension storage). The extension sends
+   `Authorization: Bearer <secret>` on every request. The token is configured
+   manually on both sides.
+3. **Register the exact extension origin** in
+   `KLISHTALASA_EXTENSION_ALLOWED_ORIGINS` (JSON list, default empty). The
+   match is exact and case-sensitive; no wildcards, paths or trailing slash:
 
-The extension is expected to run its requests from its background context
-(host permission for `http://127.0.0.1:8000/*`); the backend must stay bound
-to loopback.
+   ``` text
+   KLISHTALASA_EXTENSION_ALLOWED_ORIGINS=["moz-extension://<extension-uuid>","chrome-extension://<extension-id>"]
+   ```
 
-Known limitations: manual token copy (no pairing flow yet); one shared secret
-with no rotation or revocation besides changing the env var and restarting;
-no rate limiting; the user-facing endpoints (`GET /activities`, `/summary`,
-`PATCH .../classification`) have no authentication yet, as with Goals, and
-rely on loopback binding. Smallest safe follow-up: a pairing endpoint that
-issues a per-install token (stored hashed) after explicit user approval in the
-web UI, plus a user session for the user-facing endpoints.
+   - Firefox: `moz-extension://<uuid>`. The UUID is generated per browser
+     profile and is **not** the `browser_specific_settings.gecko.id`. Read it
+     from `about:debugging#/runtime/this-firefox` ("Internal UUID") or from
+     `browser.runtime.getURL("")` inside the extension.
+   - Chrome: `chrome-extension://<32-letter-id>`, shown on
+     `chrome://extensions`. An unpacked extension's id depends on its path
+     unless the manifest pins a `key`; if the id changes, update the setting.
+4. **Match the extension's host permission to the API address.** The manifest
+   must declare exactly the address the backend listens on, including scheme
+   and port, e.g. `"host_permissions": ["http://127.0.0.1:8000/*"]`
+   (`permissions` in Manifest V2). `http://localhost:8000/*` is a different
+   host and must be declared separately if used, and the API Host header must
+   then be in `KLISHTALASA_EXTENSION_ALLOWED_HOSTS` (default `127.0.0.1`,
+   `localhost`, `[::1]`; the port is ignored).
+5. **Bind the backend to loopback only**
+   (`uvicorn app.main:app --host 127.0.0.1 --port 8000`). Never `0.0.0.0`.
+   Loopback binding is a core part of the security model (see Security
+   limitations below).
+
+Server checks, in order: token configured (`503`); `Host` in the allowlist
+(`403`, DNS-rebinding protection); `Origin`, **if present**, exactly in the
+origin allowlist (`403`; an empty, `null`, malformed or unlisted value is
+rejected); bearer token equal in constant time (`401`, with
+`WWW-Authenticate: Bearer`). A request with **no** `Origin` header (curl,
+scripts, some non-browser clients) is accepted when Host and token are valid:
+the token is still mandatory, and the Origin check exists to stop other web
+pages and extensions, not to replace the token. The token is never logged,
+never returned and is hidden from settings `repr`.
+
+##### Browser extensions and CORS (Firefox and Chrome)
+
+No CORS configuration change is required for the extension, and none is made.
+`allow_headers` stays `Accept, Content-Type`, the allowed origin stays the
+web frontend only, and no wildcard origin or header is used.
+
+Reasoning (from the Chrome and MDN WebExtensions cross-origin documentation):
+
+- A request made from the extension's **background context** (Firefox
+  background script / event page, Chrome MV3 service worker) to a URL covered
+  by a declared host permission is not subject to CORS in either browser. The
+  browser does not need `Access-Control-Allow-Origin` or
+  `Access-Control-Allow-Headers: Authorization` from the server, so adding
+  `Authorization` to `allow_headers` is unnecessary and is not done.
+- **Content scripts are subject to CORS** (they act with the visited page's
+  origin) in Chrome MV3 and Firefox MV3. A content script must therefore not
+  call the backend directly. It should send a message to the background
+  context, which performs the request. A direct call from a page or content
+  script carries the page's `Origin`, which is rejected (`403`) even with the
+  right token.
+- If a future design made the extension call from a context that *is* subject
+  to CORS, the minimal change would be to add `Authorization` to
+  `allow_headers` **and** register the explicit extension origin for CORS. That
+  is deliberately not done now, because CORS would still not authenticate
+  anything.
+
+Automated tests cover the server side (exact Firefox and Chrome origin
+accept/reject, missing/empty/malformed Origin, preflight not granted to
+extension origins, frontend CORS unchanged). They cannot run a real browser.
+Which `Origin` value each browser attaches to a background `fetch` is
+therefore confirmed by this **manual verification procedure** (run once per
+browser after registering the extension):
+
+1. Start the backend on loopback with a throwaway token and
+   `KLISHTALASA_EXTENSION_ALLOWED_ORIGINS=[]`:
+   `KLISHTALASA_EXTENSION_TOKEN=<throwaway> uvicorn app.main:app --host 127.0.0.1 --port 8000`.
+2. From the extension background console (Firefox: `about:debugging` ->
+   Inspect; Chrome: `chrome://extensions` -> service worker "Inspect") run
+   `fetch("http://127.0.0.1:8000/api/v1/extension/activity-events", {method:"POST", headers:{"Content-Type":"application/json","Authorization":"Bearer <throwaway>"}, body: JSON.stringify({events:[]})})`.
+   Expect `403` if the browser attached an `Origin` (the request reached the
+   server and the Origin was refused, so there is no CORS block). `422` means
+   the browser sent **no** `Origin` header and the empty batch was rejected
+   after authentication passed. A network/CORS error means the host permission
+   does not match the address (see step 4 of the setup list above).
+3. If you got `403`, note the `Origin` the browser sent (log the request
+   headers in the backend, or try the candidate origin in the next step).
+4. Register that exact origin in `KLISHTALASA_EXTENSION_ALLOWED_ORIGINS`,
+   restart, repeat with a valid one-event body, and expect `200`.
+5. Repeat the same call from a normal web page console
+   (`https://example.org`): expect a CORS block, and no row stored.
+
+Known limitations: manual token copy on both sides; one shared secret with no
+rotation or revocation other than changing the variable and restarting; no
+automatic pairing; no rate limiting. Smallest safe follow-up: a pairing
+endpoint that issues a per-install token (stored hashed) after explicit user
+approval in the web UI.
+
+##### Security limitations of the user-facing endpoints
+
+`GET /api/v1/activities`, `GET /api/v1/activities/summary` and
+`PATCH /api/v1/activities/{activity_id}/classification` currently have **no
+authentication**, like the Goals endpoints. They rely on the backend being
+bound to loopback. Anyone or any process that can reach the loopback address
+(any local program, or a web page able to issue requests to it, subject to
+CORS only for *reading* responses) can read and change this data. CORS limits
+which web origins may read responses in a browser; it is not authentication
+and does not stop requests from being sent. A user session or local
+credential for these endpoints is a required follow-up before any non-local
+deployment.
+
+##### Concurrent ingestion
+
+`event_id` has a unique index. Two requests carrying the same `event_id` at
+the same moment cannot create two rows. The loser of the race gets a unique
+violation on `event_id`, its transaction is rolled back, and it retries once:
+it then reports `duplicates` (identical payload) or `409` (different
+payload). Only a unique violation on `event_id` is retried; any other
+integrity failure (CHECK, NOT NULL, ...) is not retried, stores nothing and
+surfaces as `500 INTERNAL_ERROR`. Verified by deterministic two-session race
+tests and a six-thread test on SQLite. Limitation: the tests exercise SQLite
+only; SQLite serializes writers, so very high concurrency may surface
+"database is locked" errors as `500`, which the extension should retry like
+any transient failure (retries are safe because ingestion is idempotent).
 
 ### Achievements
 
