@@ -367,8 +367,13 @@ Setup (all manual; there is no automatic pairing or token rotation):
 
    - Firefox: `moz-extension://<uuid>`. The UUID is generated per browser
      profile and is **not** the `browser_specific_settings.gecko.id`. Read it
-     from `about:debugging#/runtime/this-firefox` ("Internal UUID") or from
-     `browser.runtime.getURL("")` inside the extension.
+     from `about:debugging#/runtime/this-firefox` ("Internal UUID") or, inside
+     the extension, from `new URL(browser.runtime.getURL("")).origin`.
+     Use the `origin` form: `browser.runtime.getURL("")` on its own returns
+     `moz-extension://<uuid>/` **with a trailing slash**, and the backend
+     allowlist requires the exact origin **without** a trailing slash
+     (`moz-extension://<uuid>`). A value with a trailing slash will never
+     match and requests will be rejected with `403`.
    - Chrome: `chrome-extension://<32-letter-id>`, shown on
      `chrome://extensions`. An unpacked extension's id depends on its path
      unless the manifest pins a `key`; if the id changes, update the setting.
@@ -427,17 +432,31 @@ Which `Origin` value each browser attaches to a background `fetch` is
 therefore confirmed by this **manual verification procedure** (run once per
 browser after registering the extension):
 
-1. Start the backend on loopback with a throwaway token and
-   `KLISHTALASA_EXTENSION_ALLOWED_ORIGINS=[]`:
-   `KLISHTALASA_EXTENSION_TOKEN=<throwaway> uvicorn app.main:app --host 127.0.0.1 --port 8000`.
+1. Start the backend on loopback with a throwaway token (generate one
+   as in the setup list; do not reuse your real token) and an empty origin allowlist. Run from `services/api/`:
+
+   ``` bash
+   KLISHTALASA_EXTENSION_TOKEN="replace-with-a-generated-token-min-32-chars" \
+   KLISHTALASA_EXTENSION_ALLOWED_ORIGINS='[]' \
+   uvicorn app.main:app --host 127.0.0.1 --port 8000
+   ```
+
+   Replace the placeholder with your own throwaway value of **at least 32
+   characters** (a shorter token stops the app at startup); do not commit it.
 2. From the extension background console (Firefox: `about:debugging` ->
    Inspect; Chrome: `chrome://extensions` -> service worker "Inspect") run
-   `fetch("http://127.0.0.1:8000/api/v1/extension/activity-events", {method:"POST", headers:{"Content-Type":"application/json","Authorization":"Bearer <throwaway>"}, body: JSON.stringify({events:[]})})`.
+   `fetch("http://127.0.0.1:8000/api/v1/extension/activity-events", {method:"POST", headers:{"Content-Type":"application/json","Authorization":"Bearer <the same throwaway token>"}, body: JSON.stringify({events:[]})})`.
    Expect `403` if the browser attached an `Origin` (the request reached the
    server and the Origin was refused, so there is no CORS block). `422` means
    the browser sent **no** `Origin` header and the empty batch was rejected
-   after authentication passed. A network/CORS error means the host permission
-   does not match the address (see step 4 of the setup list above).
+   after authentication passed. A network or CORS error means the request
+   never got a usable response. Likely causes include a host-permission
+   mismatch (the manifest does not cover this exact scheme, host and port;
+   see step 4 of the setup list above), the backend not running or not
+   reachable on that address and port, or another connectivity problem (for
+   example a firewall, a wrong port, or the request being made from a content
+   script instead of the background context). Check the backend log and
+   `curl http://127.0.0.1:8000/api/v1/health` first to rule out availability.
 3. If you got `403`, note the `Origin` the browser sent (log the request
    headers in the backend, or try the candidate origin in the next step).
 4. Register that exact origin in `KLISHTALASA_EXTENSION_ALLOWED_ORIGINS`,
