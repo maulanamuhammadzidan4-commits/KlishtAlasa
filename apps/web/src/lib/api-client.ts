@@ -55,19 +55,52 @@ export async function apiRequest<T>(
   const parsedBody = isJson ? ((await response.json()) as unknown) : null;
 
   if (!response.ok) {
-    const errorPayload =
-      parsedBody &&
-      typeof parsedBody === "object" &&
-      "error" in parsedBody &&
-      parsedBody.error
-        ? (parsedBody as ApiErrorResponse).error
-        : {
-            code: `HTTP_${response.status}`,
-            message: response.statusText || "Request failed.",
-          };
-
+    const errorPayload = extractErrorPayload(response, parsedBody);
     throw new ApiClientError(response.status, errorPayload);
   }
 
   return parsedBody as T;
+}
+
+function extractErrorPayload(
+  response: Response,
+  parsedBody: unknown,
+): ApiErrorPayload {
+  if (parsedBody && typeof parsedBody === "object") {
+    if ("error" in parsedBody && parsedBody.error) {
+      return (parsedBody as ApiErrorResponse).error;
+    }
+    if ("detail" in parsedBody) {
+      const detail = (parsedBody as { detail: unknown }).detail;
+      if (typeof detail === "string") {
+        return {
+          code: `HTTP_${response.status}`,
+          message: detail,
+        };
+      }
+      if (Array.isArray(detail)) {
+        return {
+          code: `HTTP_${response.status}`,
+          message: "Validation failed.",
+          details: detail.map((item) => {
+            if (item && typeof item === "object") {
+              const loc =
+                "loc" in item && Array.isArray(item.loc)
+                  ? item.loc.map(String).join(".")
+                  : "request";
+              const msg =
+                "msg" in item ? String(item.msg) : "Invalid value.";
+              return { field: loc, issue: msg };
+            }
+            return { field: "request", issue: String(item) };
+          }),
+        };
+      }
+    }
+  }
+
+  return {
+    code: `HTTP_${response.status}`,
+    message: response.statusText || "Request failed.",
+  };
 }
