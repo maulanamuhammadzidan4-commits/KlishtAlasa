@@ -267,4 +267,64 @@ describe("Goal Management", () => {
       "Target date must be a valid YYYY-MM-DD date.",
     );
   });
+
+  it("accepts a 120-character title and rejects a 121-character title", async () => {
+    const title120 = "a".repeat(120);
+    const title121 = "a".repeat(121);
+
+    const validResult = validateGoalForm(
+      {
+        title: title120,
+        description: "",
+        category: "mathematics",
+        parent_goal_id: "",
+        priority: "2",
+        status: "active",
+        target_date: "",
+      },
+      { mode: "create" },
+    );
+
+    expect(validResult.errors.title).toBeUndefined();
+    expect(validResult.createPayload?.title).toBe(title120);
+
+    const invalidResult = validateGoalForm(
+      {
+        title: title121,
+        description: "",
+        category: "mathematics",
+        parent_goal_id: "",
+        priority: "2",
+        status: "active",
+        target_date: "",
+      },
+      { mode: "create" },
+    );
+
+    expect(invalidResult.errors.title).toBe(
+      "Title must be 120 characters or fewer.",
+    );
+    expect(invalidResult.createPayload).toBeUndefined();
+
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        data: [],
+        meta: { limit: 50, offset: 0, total: 0 },
+      }),
+    );
+
+    renderGoalsRoute();
+    await screen.findByText("No goals yet");
+
+    fireEvent.click(screen.getByRole("button", { name: "New Goal" }));
+    fireEvent.change(screen.getByLabelText("Title"), {
+      target: { value: title121 },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create Goal" }));
+
+    expect(
+      await screen.findByText("Title must be 120 characters or fewer."),
+    ).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

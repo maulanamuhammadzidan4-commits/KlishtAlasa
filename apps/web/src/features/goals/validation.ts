@@ -24,6 +24,8 @@ export type GoalFormField = keyof GoalFormValues;
 
 export type GoalFormErrors = Partial<Record<GoalFormField, string>>;
 
+export const MAX_GOAL_TITLE_LENGTH = 120;
+
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -85,8 +87,8 @@ export function validateGoalForm(
   const trimmedTitle = values.title.trim();
   if (!trimmedTitle) {
     errors.title = "Title is required.";
-  } else if (trimmedTitle.length > 200) {
-    errors.title = "Title must be 200 characters or fewer.";
+  } else if (trimmedTitle.length > MAX_GOAL_TITLE_LENGTH) {
+    errors.title = `Title must be ${MAX_GOAL_TITLE_LENGTH} characters or fewer.`;
   }
 
   const trimmedDescription = values.description.trim();
