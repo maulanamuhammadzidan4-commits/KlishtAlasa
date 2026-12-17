@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import api_router
+from app.core.body_limit import MAX_INGEST_BODY_BYTES, BodySizeLimitMiddleware
 from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
 
@@ -21,6 +22,12 @@ def create_app() -> FastAPI:
         allow_credentials=False,
         allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
         allow_headers=["Accept", "Content-Type"],
+    )
+
+    app.add_middleware(
+        BodySizeLimitMiddleware,
+        path_suffix="/extension/activity-events",
+        max_bytes=MAX_INGEST_BODY_BYTES,
     )
 
     register_exception_handlers(app)

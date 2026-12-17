@@ -2,6 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
+from app.core.config import Settings, get_settings
 from app.db.session import Base, create_db_engine, get_db
 from app.main import app
 
@@ -33,3 +34,20 @@ def make_goal(client):
         return response.json()["data"]
 
     return _make
+
+
+EXTENSION_TOKEN = "t" * 16 + "T" * 16 + "0123456789"  # 42 chars; test-only value
+
+
+@pytest.fixture
+def ext_client(client):
+    """Client as the extension sees the API: loopback Host + configured token."""
+    settings = Settings(extension_token=EXTENSION_TOKEN, _env_file=None)
+    app.dependency_overrides[get_settings] = lambda: settings
+    client.base_url = "http://127.0.0.1:8000"
+    return client
+
+
+@pytest.fixture
+def auth():
+    return {"Authorization": f"Bearer {EXTENSION_TOKEN}"}

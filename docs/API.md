@@ -74,9 +74,11 @@ Recommended HTTP status codes:
   403    Authenticated but not permitted
   404    Resource not found
   409    Conflict/state transition conflict
+  413    Request body too large (activity ingestion)
   422    Request validation failure
   429    Rate limit exceeded
   500    Unexpected server error
+  503    Feature not configured (extension ingestion)
 
 Never expose stack traces, secrets, local file paths, or database
 internals in client-facing errors.
@@ -176,26 +178,324 @@ Validate goal references and scheduled interval ordering.
   PATCH                   `/api/v1/activities/{activity_id}/classification`   Correct classification
   ---------------------------------------------------------------------------------------------------
 
-Ingestion example:
+#### Browser activity: implemented behaviour (backend v0.3)
+
+Observed **foreground browser time** only: one event is one completed
+interval in which a domain's tab was active in a focused window. The
+extension detects tab/window changes; the backend receives finished
+intervals. Duration is an *observation*, not proof of attention or effective
+study. No idle detection and no desktop-wide monitoring.
+
+**Privacy.** Only `browser`, `domain`, start/end timestamps, duration,
+category and classification source are stored. Full URLs, query strings,
+page titles, page content, credentials, messages, keystrokes, screenshots and
+clipboard data have no field in the API or database. Request bodies use
+`extra="forbid"`, so a client sending `url` or `title` gets `422` and nothing
+is stored.
+
+##### `POST /api/v1/extension/activity-events` (extension auth required)
+
+Request (max 100 events, body max 64 KiB):
 
 ``` json
 {
   "events": [
     {
-      "event_id": "client-generated-uuid",
+      "event_id": "0b6f6f0e-5d6f-4a53-9a43-0a5a3f7b6c11",
       "browser": "firefox",
-      "domain": "example.org",
-      "started_at": "2026-12-15T09:00:00Z",
-      "ended_at": "2026-12-15T09:12:00Z",
-      "duration_seconds": 720
+      "domain": "khanacademy.org",
+      "started_at": "2026-12-16T09:00:00Z",
+      "ended_at": "2026-12-16T09:12:00Z"
     }
   ]
 }
 ```
 
-Treat `event_id` as an idempotency key. Validate payload size,
-timestamps, domain, and duration. Do not ingest page content or
-credentials.
+Response `200`:
+
+``` json
+{ "data": { "received": 1, "accepted": 1, "duplicates": 0 } }
+```
+
+Validation (any failure rejects the **whole** batch with `422`, nothing is
+stored):
+
+- `events`: 1--100 items (empty batch -> `422`; 101 -> `422`).
+- `event_id`: valid UUID.
+- `browser`: lowercase identifier `^[a-z][a-z0-9-]{1,31}$` (e.g. `firefox`,
+  `chrome`); trimmed and lowercased.
+- `domain`: bare hostname only. Trimmed, lowercased, one trailing dot
+  removed, IDN converted to punycode. Rejected: scheme, port, path, query,
+  userinfo, whitespace, single-label names such as `localhost`, IP
+  addresses, labels over 63 chars, total over 253 chars. `www.` is **not**
+  stripped.
+- `started_at`, `ended_at`: ISO-8601 **strings with a timezone offset**
+  (naive, numeric and non-string values -> `422`). Stored as UTC.
+- `ended_at` must be after `started_at`; an interval longer than 24 hours is
+  rejected as implausible (extension should split sessions).
+- `duration_seconds` is **not accepted**. The backend computes
+  `floor(ended_at - started_at)` in whole seconds.
+- Unknown fields (including `url`, `title`, `duration_seconds`) -> `422`.
+
+Idempotency (`event_id` is the idempotency key):
+
+- Same `event_id` and same payload (`browser`, `domain`, `started_at`,
+  `ended_at`, compared after normalization) -> counted in `duplicates`, no
+  new row, no change. Safe to retry any batch.
+- Same `event_id` with a **different** payload -> `409 CONFLICT` for the whole
+  batch; nothing is stored, the stored event is unchanged. The error `details`
+  name the offending index, e.g. `events.0.event_id`.
+- The same `event_id` repeated inside one batch follows the same rules.
+- A user's manual classification correction does not make a later identical
+  retry a conflict, and the retry never overwrites the correction.
+- Because batches are atomic, the extension must drop events that are
+  permanently invalid (`422`) instead of retrying them forever, or one bad
+  event will block the rest of its batch.
+
+Errors: `401` missing/invalid token, `403` host/origin not allowed, `409`
+conflict, `413` body too large, `422` validation, `503` ingestion not
+configured (no token set).
+
+##### `GET /api/v1/activities`
+
+Query: `start_at`, `end_at` (timezone-aware ISO-8601; both optional),
+`category`, `domain` (exact match after normalization), `limit` (1--100,
+default 50), `offset` (>= 0, default 0). Events are attributed to a period by
+their **start** time: `start_at <= started_at < end_at` (no clipping of events
+that cross the boundary). `end_at <= start_at` -> `422`. Order:
+`started_at` descending, `id` ascending as tie-breaker. Standard list
+envelope:
+
+``` json
+{
+  "data": [
+    {
+      "id": "7d0c8c0e-9a53-4b64-8d0e-6a1b7a0d3c11",
+      "event_id": "0b6f6f0e-5d6f-4a53-9a43-0a5a3f7b6c11",
+      "source": "browser",
+      "browser": "firefox",
+      "domain": "khanacademy.org",
+      "started_at": "2026-12-16T09:00:00Z",
+      "ended_at": "2026-12-16T09:12:00Z",
+      "duration_seconds": 720,
+      "category": "learning",
+      "classification_source": "rule",
+      "created_at": "2026-12-16T09:12:05.123456Z"
+    }
+  ],
+  "meta": { "limit": 50, "offset": 0, "total": 1 }
+}
+```
+
+##### `GET /api/v1/activities/summary`
+
+Query: `start_at`, `end_at` (**both required**, timezone-aware, `end_at` after
+`start_at`), `domain_limit` (1--100, default 20). Same period semantics as the
+list. All timestamps in the response are UTC.
+
+``` json
+{
+  "data": {
+    "period": { "start_at": "2026-12-16T00:00:00Z", "end_at": "2026-12-17T00:00:00Z" },
+    "total_observed_duration_seconds": 3960,
+    "event_count": 5,
+    "by_category": [
+      { "category": "learning", "duration_seconds": 2700, "event_count": 3 },
+      { "category": "research", "duration_seconds": 0, "event_count": 0 }
+    ],
+    "by_domain": [
+      { "domain": "khanacademy.org", "duration_seconds": 2100, "event_count": 2 }
+    ],
+    "domain_count": 4
+  }
+}
+```
+
+`by_category` always lists all six categories (zeros included).
+`by_domain` is sorted by duration descending then domain, truncated to
+`domain_limit`; `domain_count` is the total number of distinct domains.
+`period` echoes the requested range converted to UTC. The summary is computed
+on request (no caching). "Observed duration" is foreground browser time, not
+effective study time.
+
+##### `PATCH /api/v1/activities/{activity_id}/classification`
+
+Body `{"category": "learning"}` (one of `learning`, `research`,
+`entertainment`, `communication`, `other`, `unclassified`; no other fields
+allowed). Sets `classification_source` to `user` and returns the updated
+activity as `{"data": {...}}`. Errors: `404` unknown activity, `422`
+invalid category/body/ID. The correction applies to **that one event only**;
+other events of the same domain, past or future, are not changed.
+
+##### Classification
+
+Deterministic, domain-based, no AI. A domain matches a rule if it equals a
+rule domain or is a subdomain of it (longest match wins; `notkhanacademy.org`
+does not match `khanacademy.org`). Match -> category from the rule,
+`classification_source` `rule`. No match -> `unclassified` with source
+`unknown`. The rules live in `app/services/classification.py`
+(`DOMAIN_RULES`): a deliberately small list of single-purpose sites. Limits:
+domain-level only (paths are never stored, so multi-purpose sites such as
+video or social platforms are left `unclassified`); `other` is only ever set
+by the user; changing a rule does not reclassify stored events; the user's
+corrections are not turned into rules.
+
+##### Extension authentication
+
+Ingestion is privileged. CORS is **not** authentication: it only tells a
+browser which pages may read responses, and it is unchanged by this feature.
+Authentication is the token plus the Host and Origin checks below.
+
+Setup (all manual; there is no automatic pairing or token rotation):
+
+1. **Create the secret** (>= 32 characters) and set it on the backend as
+   `KLISHTALASA_EXTENSION_TOKEN` in the environment or an untracked `.env`:
+   `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+   A shorter value stops the app at startup; unset or blank disables
+   ingestion (`503`, never open). Never commit the value.
+2. **Enter the same secret in the extension** (its options page, stored in
+   extension storage). The extension sends
+   `Authorization: Bearer <secret>` on every request. The token is configured
+   manually on both sides.
+3. **Register the exact extension origin** in
+   `KLISHTALASA_EXTENSION_ALLOWED_ORIGINS` (JSON list, default empty). The
+   match is exact and case-sensitive; no wildcards, paths or trailing slash:
+
+   ``` text
+   KLISHTALASA_EXTENSION_ALLOWED_ORIGINS=["moz-extension://<extension-uuid>","chrome-extension://<extension-id>"]
+   ```
+
+   - Firefox: `moz-extension://<uuid>`. The UUID is generated per browser
+     profile and is **not** the `browser_specific_settings.gecko.id`. Read it
+     from `about:debugging#/runtime/this-firefox` ("Internal UUID") or, inside
+     the extension, from `new URL(browser.runtime.getURL("")).origin`.
+     Use the `origin` form: `browser.runtime.getURL("")` on its own returns
+     `moz-extension://<uuid>/` **with a trailing slash**, and the backend
+     allowlist requires the exact origin **without** a trailing slash
+     (`moz-extension://<uuid>`). A value with a trailing slash will never
+     match and requests will be rejected with `403`.
+   - Chrome: `chrome-extension://<32-letter-id>`, shown on
+     `chrome://extensions`. An unpacked extension's id depends on its path
+     unless the manifest pins a `key`; if the id changes, update the setting.
+4. **Match the extension's host permission to the API address.** The manifest
+   must declare exactly the address the backend listens on, including scheme
+   and port, e.g. `"host_permissions": ["http://127.0.0.1:8000/*"]`
+   (`permissions` in Manifest V2). `http://localhost:8000/*` is a different
+   host and must be declared separately if used, and the API Host header must
+   then be in `KLISHTALASA_EXTENSION_ALLOWED_HOSTS` (default `127.0.0.1`,
+   `localhost`, `[::1]`; the port is ignored).
+5. **Bind the backend to loopback only**
+   (`uvicorn app.main:app --host 127.0.0.1 --port 8000`). Never `0.0.0.0`.
+   Loopback binding is a core part of the security model (see Security
+   limitations below).
+
+Server checks, in order: token configured (`503`); `Host` in the allowlist
+(`403`, DNS-rebinding protection); `Origin`, **if present**, exactly in the
+origin allowlist (`403`; an empty, `null`, malformed or unlisted value is
+rejected); bearer token equal in constant time (`401`, with
+`WWW-Authenticate: Bearer`). A request with **no** `Origin` header (curl,
+scripts, some non-browser clients) is accepted when Host and token are valid:
+the token is still mandatory, and the Origin check exists to stop other web
+pages and extensions, not to replace the token. The token is never logged,
+never returned and is hidden from settings `repr`.
+
+##### Browser extensions and CORS (Firefox and Chrome)
+
+No CORS configuration change is required for the extension, and none is made.
+`allow_headers` stays `Accept, Content-Type`, the allowed origin stays the
+web frontend only, and no wildcard origin or header is used.
+
+Reasoning (from the Chrome and MDN WebExtensions cross-origin documentation):
+
+- A request made from the extension's **background context** (Firefox
+  background script / event page, Chrome MV3 service worker) to a URL covered
+  by a declared host permission is not subject to CORS in either browser. The
+  browser does not need `Access-Control-Allow-Origin` or
+  `Access-Control-Allow-Headers: Authorization` from the server, so adding
+  `Authorization` to `allow_headers` is unnecessary and is not done.
+- **Content scripts are subject to CORS** (they act with the visited page's
+  origin) in Chrome MV3 and Firefox MV3. A content script must therefore not
+  call the backend directly. It should send a message to the background
+  context, which performs the request. A direct call from a page or content
+  script carries the page's `Origin`, which is rejected (`403`) even with the
+  right token.
+- If a future design made the extension call from a context that *is* subject
+  to CORS, the minimal change would be to add `Authorization` to
+  `allow_headers` **and** register the explicit extension origin for CORS. That
+  is deliberately not done now, because CORS would still not authenticate
+  anything.
+
+Automated tests cover the server side (exact Firefox and Chrome origin
+accept/reject, missing/empty/malformed Origin, preflight not granted to
+extension origins, frontend CORS unchanged). They cannot run a real browser.
+Which `Origin` value each browser attaches to a background `fetch` is
+therefore confirmed by this **manual verification procedure** (run once per
+browser after registering the extension):
+
+1. Start the backend on loopback with a throwaway token (generate one
+   as in the setup list; do not reuse your real token) and an empty origin allowlist. Run from `services/api/`:
+
+   ``` bash
+   KLISHTALASA_EXTENSION_TOKEN="replace-with-a-generated-token-min-32-chars" \
+   KLISHTALASA_EXTENSION_ALLOWED_ORIGINS='[]' \
+   uvicorn app.main:app --host 127.0.0.1 --port 8000
+   ```
+
+   Replace the placeholder with your own throwaway value of **at least 32
+   characters** (a shorter token stops the app at startup); do not commit it.
+2. From the extension background console (Firefox: `about:debugging` ->
+   Inspect; Chrome: `chrome://extensions` -> service worker "Inspect") run
+   `fetch("http://127.0.0.1:8000/api/v1/extension/activity-events", {method:"POST", headers:{"Content-Type":"application/json","Authorization":"Bearer <the same throwaway token>"}, body: JSON.stringify({events:[]})})`.
+   Expect `403` if the browser attached an `Origin` (the request reached the
+   server and the Origin was refused, so there is no CORS block). `422` means
+   the browser sent **no** `Origin` header and the empty batch was rejected
+   after authentication passed. A network or CORS error means the request
+   never got a usable response. Likely causes include a host-permission
+   mismatch (the manifest does not cover this exact scheme, host and port;
+   see step 4 of the setup list above), the backend not running or not
+   reachable on that address and port, or another connectivity problem (for
+   example a firewall, a wrong port, or the request being made from a content
+   script instead of the background context). Check the backend log and
+   `curl http://127.0.0.1:8000/api/v1/health` first to rule out availability.
+3. If you got `403`, note the `Origin` the browser sent (log the request
+   headers in the backend, or try the candidate origin in the next step).
+4. Register that exact origin in `KLISHTALASA_EXTENSION_ALLOWED_ORIGINS`,
+   restart, repeat with a valid one-event body, and expect `200`.
+5. Repeat the same call from a normal web page console
+   (`https://example.org`): expect a CORS block, and no row stored.
+
+Known limitations: manual token copy on both sides; one shared secret with no
+rotation or revocation other than changing the variable and restarting; no
+automatic pairing; no rate limiting. Smallest safe follow-up: a pairing
+endpoint that issues a per-install token (stored hashed) after explicit user
+approval in the web UI.
+
+##### Security limitations of the user-facing endpoints
+
+`GET /api/v1/activities`, `GET /api/v1/activities/summary` and
+`PATCH /api/v1/activities/{activity_id}/classification` currently have **no
+authentication**, like the Goals endpoints. They rely on the backend being
+bound to loopback. Anyone or any process that can reach the loopback address
+(any local program, or a web page able to issue requests to it, subject to
+CORS only for *reading* responses) can read and change this data. CORS limits
+which web origins may read responses in a browser; it is not authentication
+and does not stop requests from being sent. A user session or local
+credential for these endpoints is a required follow-up before any non-local
+deployment.
+
+##### Concurrent ingestion
+
+`event_id` has a unique index. Two requests carrying the same `event_id` at
+the same moment cannot create two rows. The loser of the race gets a unique
+violation on `event_id`, its transaction is rolled back, and it retries once:
+it then reports `duplicates` (identical payload) or `409` (different
+payload). Only a unique violation on `event_id` is retried; any other
+integrity failure (CHECK, NOT NULL, ...) is not retried, stores nothing and
+surfaces as `500 INTERNAL_ERROR`. Verified by deterministic two-session race
+tests and a six-thread test on SQLite. Limitation: the tests exercise SQLite
+only; SQLite serializes writers, so very high concurrency may surface
+"database is locked" errors as `500`, which the extension should retry like
+any transient failure (retries are safe because ingestion is idempotent).
 
 ### Achievements
 
@@ -335,7 +635,8 @@ arbitrary local web pages.
     revoked.
 
 The exact local auth/pairing protocol is still an implementation
-decision.
+decision; an interim shared-token mechanism exists for extension ingestion
+only (see Browser activity).
 
 ## 6. Contract ownership and change control
 
