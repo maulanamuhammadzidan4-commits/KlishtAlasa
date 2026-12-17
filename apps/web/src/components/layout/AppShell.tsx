@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { NavLink, Outlet } from "react-router-dom";
-import { CalendarDays, LayoutDashboard, Target } from "lucide-react";
+import { Activity, CalendarDays, LayoutDashboard, Target } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
@@ -17,6 +17,7 @@ interface NavItem {
 const PRIMARY_NAV_ITEMS: NavItem[] = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
   { to: "/goals", label: "Goals", icon: Target },
+  { to: "/activities", label: "Activity Monitor", icon: Activity },
   { to: "/schedule", label: "Schedule", icon: CalendarDays },
 ];
 

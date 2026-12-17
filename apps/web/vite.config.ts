@@ -3,8 +3,11 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   root: fileURLToPath(new URL(".", import.meta.url)),
+  ...(mode === "test"
+    ? { envDir: fileURLToPath(new URL("./src/test", import.meta.url)) }
+    : {}),
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
@@ -21,4 +24,4 @@ export default defineConfig({
     globals: true,
     setupFiles: "./src/test/setup.ts",
   },
-});
+}));

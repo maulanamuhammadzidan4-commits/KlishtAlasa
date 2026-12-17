@@ -29,6 +29,9 @@ describe("KlishtAlasa frontend bootstrap", () => {
       "href",
       "/goals",
     );
+    expect(
+      screen.getByRole("link", { name: "Activity Monitor" }),
+    ).toHaveAttribute("href", "/activities");
     expect(screen.getByText("Today Activities")).toBeInTheDocument();
     expect(screen.getByText("Reminders")).toBeInTheDocument();
     expect(screen.getByText("To-do List")).toBeInTheDocument();
@@ -42,6 +45,16 @@ describe("KlishtAlasa frontend bootstrap", () => {
       screen.getByRole("heading", { level: 1, name: "Goals" }),
     ).toBeInTheDocument();
     expect(screen.getByText("Goal List")).toBeInTheDocument();
+  });
+
+  it("renders the Activity Monitor route", () => {
+    renderRoute("/activities");
+
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Activity Monitor" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Activity Summary")).toBeInTheDocument();
+    expect(screen.getByText("Activity Events")).toBeInTheDocument();
   });
 
   it("renders the Schedule route with templates, timeline, and summary panels", () => {
