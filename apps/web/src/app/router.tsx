@@ -1,7 +1,13 @@
 import { createBrowserRouter, type RouteObject } from "react-router-dom";
 
 import { AppShellLayout } from "@/components/layout";
-import { DashboardPage, GoalsPage, NotFoundPage, SchedulePage } from "@/pages";
+import {
+  ActivitiesPage,
+  DashboardPage,
+  GoalsPage,
+  NotFoundPage,
+  SchedulePage,
+} from "@/pages";
 
 export const appRoutes: RouteObject[] = [
   {
@@ -15,6 +21,10 @@ export const appRoutes: RouteObject[] = [
       {
         path: "goals",
         element: <GoalsPage />,
+      },
+      {
+        path: "activities",
+        element: <ActivitiesPage />,
       },
       {
         path: "schedule",
