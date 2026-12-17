@@ -178,7 +178,8 @@ export function ActivityListPanel({
         >
           {periodError}
         </div>
-      ) : isLoading ? (
+      ) : isLoading ||
+        (activities.length === 0 && total > 0 && offset >= total) ? (
         <div className="flex flex-1 items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" />
           <span>Loading observed activities...</span>

@@ -471,6 +471,252 @@ describe("Activity Monitor", () => {
     });
   });
 
+  it("returns to a valid page without empty flash when classification removes the last item on page two", async () => {
+    let records: ActivityRecord[] = [
+      ...Array.from({ length: 21 }, (_, idx) => ({
+        ...SAMPLE_ACTIVITIES[0],
+        id: `aaaaaaaa-aaaa-4aaa-8aaa-${String(idx).padStart(12, "0")}`,
+        event_id: `11111111-1111-4111-8111-${String(idx).padStart(12, "0")}`,
+        domain: `research-${idx}.example.org`,
+        category: "research" as const,
+      })),
+      {
+        ...SAMPLE_ACTIVITIES[1],
+        id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        event_id: "33333333-3333-4333-8333-333333333333",
+        domain: "other.example.org",
+        category: "other",
+      },
+    ];
+
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url.includes("/activities/summary?") && method === "GET") {
+        return jsonResponse({ data: buildSummary(records) });
+      }
+
+      if (url.includes("/api/v1/activities?") && method === "GET") {
+        const parsed = new URL(url);
+        const category = parsed.searchParams.get("category");
+        const offset = Number(parsed.searchParams.get("offset") ?? "0");
+        const limit = Number(parsed.searchParams.get("limit") ?? "50");
+
+        const filtered = category
+          ? records.filter((item) => item.category === category)
+          : records;
+
+        return jsonResponse({
+          data: filtered.slice(offset, offset + limit),
+          meta: { limit, offset, total: filtered.length },
+        });
+      }
+
+      const patchPrefix = `${env.apiBaseUrl}/activities/`;
+      if (url.startsWith(patchPrefix) && url.endsWith("/classification") && method === "PATCH") {
+        const activityId = url.slice(patchPrefix.length, -"/classification".length);
+        const body = JSON.parse(String(init?.body)) as {
+          category: ActivityRecord["category"];
+        };
+        let updatedRecord: ActivityRecord | undefined;
+        records = records.map((item) => {
+          if (item.id === activityId) {
+            updatedRecord = {
+              ...item,
+              category: body.category,
+              classification_source: "user",
+            };
+            return updatedRecord;
+          }
+          return item;
+        });
+        return jsonResponse({ data: updatedRecord });
+      }
+
+      return jsonResponse(
+        { error: { code: "NOT_FOUND", message: "Unexpected request" } },
+        404,
+      );
+    });
+
+    renderActivitiesRoute();
+
+    const listSection = screen.getByRole("region", {
+      name: "Activity event list",
+    });
+
+    fireEvent.change(
+      within(listSection).getByLabelText("Filter by category"),
+      { target: { value: "research" } },
+    );
+    fireEvent.change(within(listSection).getByLabelText("Events per page"), {
+      target: { value: "20" },
+    });
+
+    expect(
+      await within(listSection).findByText("Showing 1–20 of 21"),
+    ).toBeInTheDocument();
+
+    // Navigate to page two (offset=20)
+    fireEvent.click(within(listSection).getByRole("button", { name: "Next" }));
+
+    expect(
+      await within(listSection).findByText("Showing 21–21 of 21"),
+    ).toBeInTheDocument();
+    const lastItemButton = await within(listSection).findByRole("button", {
+      name: /research-20\.example\.org/i,
+    });
+
+    // Reclassify the 21st item out of the active "research" filter
+    fireEvent.click(lastItemButton);
+
+    const detailPanel = screen.getByRole("complementary", {
+      name: "Activity detail and classification",
+    });
+    fireEvent.change(
+      within(detailPanel).getByLabelText("Correct Category Manually"),
+      { target: { value: "learning" } },
+    );
+    fireEvent.click(
+      within(detailPanel).getByRole("button", { name: "Save Classification" }),
+    );
+
+    // UI returns to page one (Showing 1–20 of 20) with remaining items and filter intact
+    expect(
+      await within(listSection).findByText("Showing 1–20 of 20"),
+    ).toBeInTheDocument();
+    expect(
+      within(listSection).getByText("research-0.example.org"),
+    ).toBeInTheDocument();
+    expect(
+      within(listSection).queryByText("research-20.example.org"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(listSection).queryByText("No matching activity events"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(listSection).getByLabelText("Filter by category"),
+    ).toHaveValue("research");
+    expect(
+      within(listSection).getByRole("button", { name: "Previous" }),
+    ).toBeDisabled();
+    expect(
+      within(listSection).getByRole("button", { name: "Next" }),
+    ).toBeDisabled();
+  });
+
+  it("stays on page two when classification leaves remaining items on page two", async () => {
+    let records: ActivityRecord[] = Array.from({ length: 22 }, (_, idx) => ({
+      ...SAMPLE_ACTIVITIES[0],
+      id: `aaaaaaaa-aaaa-4aaa-8aaa-${String(idx).padStart(12, "0")}`,
+      event_id: `11111111-1111-4111-8111-${String(idx).padStart(12, "0")}`,
+      domain: `research-${idx}.example.org`,
+      category: "research" as const,
+    }));
+
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url.includes("/activities/summary?") && method === "GET") {
+        return jsonResponse({ data: buildSummary(records) });
+      }
+
+      if (url.includes("/api/v1/activities?") && method === "GET") {
+        const parsed = new URL(url);
+        const category = parsed.searchParams.get("category");
+        const offset = Number(parsed.searchParams.get("offset") ?? "0");
+        const limit = Number(parsed.searchParams.get("limit") ?? "50");
+
+        const filtered = category
+          ? records.filter((item) => item.category === category)
+          : records;
+
+        return jsonResponse({
+          data: filtered.slice(offset, offset + limit),
+          meta: { limit, offset, total: filtered.length },
+        });
+      }
+
+      const patchPrefix = `${env.apiBaseUrl}/activities/`;
+      if (url.startsWith(patchPrefix) && url.endsWith("/classification") && method === "PATCH") {
+        const activityId = url.slice(patchPrefix.length, -"/classification".length);
+        const body = JSON.parse(String(init?.body)) as {
+          category: ActivityRecord["category"];
+        };
+        let updatedRecord: ActivityRecord | undefined;
+        records = records.map((item) => {
+          if (item.id === activityId) {
+            updatedRecord = {
+              ...item,
+              category: body.category,
+              classification_source: "user",
+            };
+            return updatedRecord;
+          }
+          return item;
+        });
+        return jsonResponse({ data: updatedRecord });
+      }
+
+      return jsonResponse(
+        { error: { code: "NOT_FOUND", message: "Unexpected request" } },
+        404,
+      );
+    });
+
+    renderActivitiesRoute();
+
+    const listSection = screen.getByRole("region", {
+      name: "Activity event list",
+    });
+
+    fireEvent.change(
+      within(listSection).getByLabelText("Filter by category"),
+      { target: { value: "research" } },
+    );
+    fireEvent.change(within(listSection).getByLabelText("Events per page"), {
+      target: { value: "20" },
+    });
+
+    expect(
+      await within(listSection).findByText("Showing 1–20 of 22"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(listSection).getByRole("button", { name: "Next" }));
+
+    expect(
+      await within(listSection).findByText("Showing 21–22 of 22"),
+    ).toBeInTheDocument();
+
+    const secondPageItem = await within(listSection).findByRole("button", {
+      name: /research-21\.example\.org/i,
+    });
+    fireEvent.click(secondPageItem);
+
+    const detailPanel = screen.getByRole("complementary", {
+      name: "Activity detail and classification",
+    });
+    fireEvent.change(
+      within(detailPanel).getByLabelText("Correct Category Manually"),
+      { target: { value: "learning" } },
+    );
+    fireEvent.click(
+      within(detailPanel).getByRole("button", { name: "Save Classification" }),
+    );
+
+    expect(
+      await within(listSection).findByText("Showing 21–21 of 21"),
+    ).toBeInTheDocument();
+    expect(
+      within(listSection).getByText("research-20.example.org"),
+    ).toBeInTheDocument();
+    expect(
+      within(listSection).getByRole("button", { name: "Previous" }),
+    ).toBeEnabled();
+  });
+
   it("converts local calendar date ranges to UTC ISO-8601 strings", () => {
     const result = toUtcIsoPeriod({
       startDate: "2026-12-17",

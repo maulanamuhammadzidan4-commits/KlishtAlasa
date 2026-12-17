@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Activity, Calendar } from "lucide-react";
 
 import {
@@ -36,6 +36,16 @@ const PRESET_OPTIONS: Array<{
   { id: "last_7_days", label: "Last 7 Days" },
   { id: "last_30_days", label: "Last 30 Days" },
 ];
+
+function clampPageOffset(offset: number, limit: number, total: number): number {
+  if (offset <= 0 || total <= 0 || limit <= 0) {
+    return 0;
+  }
+  if (offset >= total) {
+    return Math.floor((total - 1) / limit) * limit;
+  }
+  return offset;
+}
 
 export function ActivitiesPage() {
   useDocumentTitle("Activity Monitor");
@@ -90,7 +100,23 @@ export function ActivitiesPage() {
     () => activitiesQuery.data?.data ?? [],
     [activitiesQuery.data?.data],
   );
-  const total = activitiesQuery.data?.meta.total ?? 0;
+  const listMeta = activitiesQuery.data?.meta;
+  const total = listMeta?.total ?? 0;
+
+  const clampedOffset = useMemo(() => {
+    if (!listMeta || listMeta.offset !== offset || listMeta.limit !== limit) {
+      return offset;
+    }
+    return clampPageOffset(offset, limit, listMeta.total);
+  }, [limit, listMeta, offset]);
+
+  const isCorrectingOffset = clampedOffset !== offset;
+
+  useEffect(() => {
+    if (isCorrectingOffset) {
+      setOffset(clampedOffset);
+    }
+  }, [clampedOffset, isCorrectingOffset]);
 
   const selectedActivity = useMemo(() => {
     if (!selectedActivitySnapshot) {
@@ -226,7 +252,7 @@ export function ActivitiesPage() {
                 selectedActivityId={selectedActivity?.id ?? null}
                 categoryFilter={categoryFilter}
                 domainFilter={domainFilter}
-                isLoading={activitiesQuery.isLoading}
+                isLoading={activitiesQuery.isLoading || isCorrectingOffset}
                 isFetching={activitiesQuery.isFetching}
                 isError={activitiesQuery.isError}
                 error={activitiesQuery.error}
