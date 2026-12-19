@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>KlishtAlasa Activity Monitor</title>
+    <style>
+      :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+      body { max-width: 40rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+      label { display: block; margin-top: 1rem; font-weight: 600; }
+      input { width: 100%; padding: 0.4rem; box-sizing: border-box; font-family: monospace; }
+      button { margin: 1rem 0.5rem 0 0; padding: 0.4rem 0.9rem; }
+      dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; }
+      dt { font-weight: 600; }
+      code { font-size: 0.9em; }
+      #message { min-height: 1.5rem; margin-top: 0.75rem; }
+    </style>
+  </head>
+  <body>
+    <h1>KlishtAlasa Activity Monitor</h1>
+    <p>
+      Sends the <strong>domain</strong> and foreground start/end time of the active browser tab to
+      your local KlishtAlasa backend. Never URLs, page titles or page content. Foreground time does
+      not prove attention.
+    </p>
+
+    <h2>Backend</h2>
+    <label for="apiBaseUrl">API base URL (127.0.0.1 or localhost only)</label>
+    <input id="apiBaseUrl" autocomplete="off" spellcheck="false" />
+    <label for="token">Extension token</label>
+    <input id="token" type="password" autocomplete="off" spellcheck="false" />
+    <p id="tokenHint"></p>
+    <button id="save">Save</button>
+    <button id="flush">Send now</button>
+    <div id="message" role="status"></div>
+
+    <h2>Status</h2>
+    <dl id="status"></dl>
+
+    <h2>Backend allow-list value</h2>
+    <p>
+      Add this origin to <code>KLISHTALASA_EXTENSION_ALLOWED_ORIGINS</code> on the backend:
+    </p>
+    <p><code id="origin"></code></p>
+
+    <script src="options.js"></script>
+  </body>
+</html>
