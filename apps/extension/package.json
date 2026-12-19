@@ -1,0 +1,20 @@
+{
+  "name": "@klishtalasa/extension",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "KlishtAlasa Activity Monitor browser extension (Chrome + Firefox, Manifest V3).",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:unit": "vitest run test/unit",
+    "test:integration": "vitest run test/integration"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.25.0",
+    "typescript": "~5.8.3",
+    "vitest": "^3.2.0"
+  }
+}
