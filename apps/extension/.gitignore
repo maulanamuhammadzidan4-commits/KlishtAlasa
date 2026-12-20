@@ -2,3 +2,7 @@ node_modules/
 dist/
 *.log
 .tmp/
+
+# Python bytecode and caches (e2e scripts)
+__pycache__/
+*.py[cod]
