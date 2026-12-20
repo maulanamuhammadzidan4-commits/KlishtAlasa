@@ -77,3 +77,49 @@ describe("browsers that miss focus events", () => {
     for (let i = 1; i < events.length; i++) expect(ms(events[i]!.started_at)).toBeGreaterThanOrEqual(ms(events[i - 1]!.ended_at));
   });
 });
+
+/**
+ * Real-browser finding (Firefox 162): minimizing the focused window leaves
+ * windows.getAll() reporting focused=true (state "minimized") and fires no event.
+ */
+describe("minimized windows", () => {
+  it("Firefox quirk: a minimized window that still reports focused=true stops the session within one poll", async () => {
+    const t = setup();
+    const { windowId } = t.browser.openWindow("https://a.example.org/");
+    await t.waitPolling(9_000);
+    t.browser.minimizeWindow(windowId, { firefoxQuirk: true });
+    const minimizedAt = t.clock.now();
+    await t.waitPolling(30_000); // the window stays minimized for 30 s
+    const [event] = t.pending();
+    expect(t.pending()).toHaveLength(1);
+    expect(ms(event!.ended_at) - minimizedAt).toBeLessThanOrEqual(POLL_MS);
+    expect(dur(event!)).toBeLessThanOrEqual(9_000 + POLL_MS); // no growth while minimized
+
+    t.browser.restoreWindow(windowId);
+    await t.waitPolling(6_000);
+    t.browser.blur();
+    await t.settle();
+    expect(t.pending()).toHaveLength(2); // a NEW session after restoring
+    const [first, second] = t.pending();
+    expect(second!.event_id).not.toBe(first!.event_id);
+    expect(ms(second!.started_at)).toBeGreaterThanOrEqual(ms(first!.ended_at));
+  });
+
+  it("Chromium-like: minimizing reports focus loss and ends the session at once", async () => {
+    const t = setup();
+    const { windowId } = t.browser.openWindow("https://a.example.org/");
+    await t.wait(10_000);
+    t.browser.minimizeWindow(windowId);
+    await t.settle();
+    expect(t.pending().map(dur)).toEqual([10_000]);
+  });
+
+  it("without the minimized check the Firefox quirk would keep counting (documents why the guard exists)", async () => {
+    const t = setup();
+    const { windowId } = t.browser.openWindow("https://a.example.org/");
+    await t.waitPolling(6_000);
+    t.browser.minimizeWindow(windowId, { firefoxQuirk: true });
+    await t.waitPolling(60_000);
+    expect(t.pending().length).toBe(1); // closed; an unguarded tracker would still have an open session and no event
+  });
+});
