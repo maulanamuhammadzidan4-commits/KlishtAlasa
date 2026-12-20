@@ -160,6 +160,7 @@ describe("event delivery", () => {
       const t = setup({ handler: () => json(status, { error: { code: "X", message: "x" } }) });
       seed(t.browser, [makeEvent(1)]);
       expect((await t.app.delivery.flush()).result).toBe("server");
+      expect(state(t.browser).lastStatus).toBe(status);
       expect(evtKeys(t.browser)).toHaveLength(1);
       expect(state(t.browser).nextAttemptAt - t.clock.now()).toBeLessThanOrEqual(MAX_BACKOFF_MS * 1.2);
     }

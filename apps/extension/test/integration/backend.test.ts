@@ -40,7 +40,10 @@ describe.skipIf(!available)("integration with the real backend", () => {
       KLISHTALASA_EXTENSION_TOKEN: TOKEN,
       KLISHTALASA_EXTENSION_ALLOWED_ORIGINS: JSON.stringify([CHROME_ORIGIN, FIREFOX_ORIGIN]),
     });
-    unconfigured = await startBackend({}); // no token: ingestion must be disabled
+    unconfigured = await startBackend({
+      // Override any local .env value so this process genuinely has no token.
+      KLISHTALASA_EXTENSION_TOKEN: "",
+    }); // no token: ingestion must be disabled
   });
   afterAll(async () => {
     await backend?.stop();

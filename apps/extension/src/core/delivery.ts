@@ -266,7 +266,12 @@ export class DeliveryService {
           }
           continue;
         }
-        // 429, 5xx (including "database is locked" as 500), 503 not configured, anything else: transient.
+        // 429 and all 5xx responses are transient server failures. The 503
+        // case also covers a backend that deliberately disables ingestion.
+        if (status === 429 || (status >= 500 && status <= 599)) {
+          return await this.fail(state, "server", status, report);
+        }
+        // Unknown responses remain transient rather than deleting or quarantining events.
         return await this.fail(state, "server", status, report);
       }
     } catch (error) {
