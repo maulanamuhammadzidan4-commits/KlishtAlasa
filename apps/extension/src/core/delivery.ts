@@ -2,27 +2,23 @@
  * Event delivery to the local backend.
  *
  * - Events leave the queue ONLY after the server confirms them: HTTP 200 whose
- *   counts add up (accepted + duplicates === events sent).
+ *   counts add up (accepted + duplicates === events sent). Nothing else deletes a
+ *   valid event: no age limit, no count cap, no dead-letter expiry.
  * - Same event_id and payload on every attempt (idempotency); the server reports
  *   already-stored events as duplicates, which also counts as confirmed.
  * - Failures back off exponentially (capped, with jitter). Nothing is retried
  *   in a tight loop; the next attempt time is persisted.
  * - 401/403 never drops data and backs off for a long time; fixing the
  *   settings resets the backoff.
- * - Permanently invalid events (409/422/413 for a single event) are quarantined
- *   (kept under `dead:`, never retried), never silently deleted.
+ * - Events the server permanently rejects (409/422/413 for a single event) are
+ *   quarantined under `dead:` (kept, never retried, never deleted by the extension).
+ * - Browser-storage failures are reported (`result: "storage"`), never mistaken
+ *   for an empty queue or a success.
  */
 
 import { loadSettings } from "./config";
 import { describeError, type Logger } from "./log";
-import {
-  DEAD_PREFIX,
-  EVENT_PREFIX,
-  MAX_DEAD_EVENTS,
-  MAX_QUEUE_EVENTS,
-  eventKey,
-  listPendingEvents,
-} from "./queue";
+import { DEAD_PREFIX, EVENT_PREFIX, eventKey, listPendingEvents } from "./queue";
 import type { ActivityEventPayload, Clock, KeyValueStore, Settings } from "./types";
 
 export const STATE_KEY = "delivery.state";
@@ -41,7 +37,8 @@ export type DeliveryResult =
   | "network"
   | "auth"
   | "server"
-  | "protocol";
+  | "protocol"
+  | "storage"; // the browser's storage could not be read or updated
 
 export interface DeliveryState {
   failures: number;
@@ -51,14 +48,14 @@ export interface DeliveryState {
   lastResult: DeliveryResult;
   lastStatus: number | null;
   quarantined: number;
-  trimmed: number;
 }
 
 export interface FlushReport {
   result: DeliveryResult;
   sent: number;
   quarantined: number;
-  remaining: number;
+  /** Events still queued, or null when the queue could not be read. */
+  remaining: number | null;
 }
 
 const INITIAL_STATE: DeliveryState = {
@@ -69,7 +66,6 @@ const INITIAL_STATE: DeliveryState = {
   lastResult: "idle",
   lastStatus: null,
   quarantined: 0,
-  trimmed: 0,
 };
 
 type Outcome =
@@ -99,8 +95,13 @@ export class DeliveryService {
     return { ...INITIAL_STATE, ...(stored ?? {}) };
   }
 
+  /** Best effort: a failing state write must never break delivery (it is only status information). */
   private async saveState(state: DeliveryState): Promise<void> {
-    await this.deps.store.setMany({ [STATE_KEY]: state });
+    try {
+      await this.deps.store.setMany({ [STATE_KEY]: state });
+    } catch (error) {
+      this.deps.log.warn("could not save delivery state", { error: describeError(error) });
+    }
   }
 
   /** Called when settings change: try again immediately instead of waiting out a long backoff. */
@@ -120,6 +121,15 @@ export class DeliveryService {
   private backoffDelay(failures: number): number {
     const exp = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** Math.max(0, failures - 1));
     return Math.round(exp * (0.8 + 0.4 * this.random())); // +-20% jitter
+  }
+
+  private async pendingCount(): Promise<number | null> {
+    try {
+      const keys = Object.keys(await this.deps.store.getAll());
+      return keys.filter((k) => k.startsWith(EVENT_PREFIX)).length;
+    } catch {
+      return null;
+    }
   }
 
   private async fail(
@@ -145,28 +155,11 @@ export class DeliveryService {
     return { ...report, result, remaining: await this.pendingCount() };
   }
 
-  private async pendingCount(): Promise<number> {
-    const keys = Object.keys(await this.deps.store.getAll());
-    return keys.filter((k) => k.startsWith(EVENT_PREFIX)).length;
-  }
-
-  private async trimQueue(state: DeliveryState): Promise<DeliveryState> {
-    const events = await listPendingEvents(this.deps.store, this.deps.log);
-    const overflow = events.length - MAX_QUEUE_EVENTS;
-    if (overflow <= 0) return state;
-    await this.deps.store.remove(events.slice(0, overflow).map((e) => eventKey(e.event_id)));
-    this.deps.log.warn("queue full: dropped oldest events", { count: overflow });
-    return { ...state, trimmed: state.trimmed + overflow };
-  }
-
   private async quarantine(event: ActivityEventPayload, status: number): Promise<void> {
-    const all = await this.deps.store.getAll();
-    const dead = Object.keys(all).filter((k) => k.startsWith(DEAD_PREFIX)).sort();
-    const excess = dead.length + 1 - MAX_DEAD_EVENTS;
+    // Copy first, delete second: if anything fails in between the event exists twice, never zero times.
     await this.deps.store.setMany({ [`${DEAD_PREFIX}${event.event_id}`]: { ...event, status } });
-    const toRemove = [eventKey(event.event_id), ...(excess > 0 ? dead.slice(0, excess) : [])];
-    await this.deps.store.remove(toRemove);
-    this.deps.log.warn("event quarantined (will not be retried)", { status });
+    await this.deps.store.remove([eventKey(event.event_id)]);
+    this.deps.log.warn("event quarantined (kept locally, will not be retried)", { status });
   }
 
   private async post(settings: Settings, events: ActivityEventPayload[]): Promise<Outcome> {
@@ -208,9 +201,17 @@ export class DeliveryService {
 
   private async doFlush(force: boolean): Promise<FlushReport> {
     const { store, clock, log } = this.deps;
-    let state = await this.getState();
-    const settings = await loadSettings(store);
     const report = { sent: 0, quarantined: 0 };
+    let state: DeliveryState;
+    let settings: Settings | null;
+    try {
+      state = await this.getState();
+      settings = await loadSettings(store);
+    } catch (error) {
+      // Storage unreadable before we even know the settings: report it, send nothing, lose nothing.
+      log.error("cannot read delivery state or settings", { error: describeError(error) });
+      return { ...report, result: "storage", remaining: null };
+    }
 
     if (settings === null) {
       await this.saveState({ ...state, lastResult: "not_configured" });
@@ -220,45 +221,58 @@ export class DeliveryService {
       return { ...report, result: "backoff", remaining: await this.pendingCount() };
     }
 
-    state = await this.trimQueue(state);
-    let events = await listPendingEvents(store, log);
+    let events: ActivityEventPayload[];
+    try {
+      events = await listPendingEvents(store, log);
+    } catch (error) {
+      log.error("cannot read the event queue", { error: describeError(error) });
+      return this.fail(state, "storage", null, report);
+    }
     let batchSize = MAX_BATCH_EVENTS;
 
-    while (events.length > 0) {
-      const batch = events.slice(0, batchSize);
-      const outcome = await this.post(settings, batch);
+    try {
+      while (events.length > 0) {
+        const batch = events.slice(0, batchSize);
+        const outcome = await this.post(settings, batch);
 
-      if (outcome.kind === "confirmed") {
-        await store.remove(batch.map((e) => eventKey(e.event_id))); // only after confirmation
-        report.sent += batch.length;
-        events = events.slice(batch.length);
-        continue;
-      }
-      if (outcome.kind === "network") return this.fail(state, "network", null, report);
-      if (outcome.kind === "protocol") return this.fail(state, "protocol", 200, report);
+        if (outcome.kind === "confirmed") {
+          // Only after the server confirmed. If this removal fails the events stay queued and are
+          // simply re-sent later; the server reports them as duplicates (idempotent).
+          await store.remove(batch.map((e) => eventKey(e.event_id)));
+          report.sent += batch.length;
+          events = events.slice(batch.length);
+          continue;
+        }
+        if (outcome.kind === "network") return await this.fail(state, "network", null, report);
+        if (outcome.kind === "protocol") return await this.fail(state, "protocol", 200, report);
 
-      const { status } = outcome;
-      if (status === 401 || status === 403) return this.fail(state, "auth", status, report);
-      if (status === 413 && batch.length > 1) {
-        batchSize = Math.max(1, Math.floor(batch.length / 2)); // body too large: send smaller batches
-        continue;
-      }
-      if (status === 409 || status === 422 || status === 413) {
-        // Batches are atomic server-side: isolate the offending event(s) one by one.
-        if (batch.length === 1) {
-          await this.quarantine(batch[0] as ActivityEventPayload, status);
-          report.quarantined += 1;
-          events = events.slice(1);
-        } else {
-          batchSize = 1;
+        const { status } = outcome;
+        if (status === 401 || status === 403) return await this.fail(state, "auth", status, report);
+        if (status === 413 && batch.length > 1) {
+          batchSize = Math.max(1, Math.floor(batch.length / 2)); // body too large: send smaller batches
+          continue;
         }
-        if (report.quarantined >= QUARANTINE_CIRCUIT_BREAKER) {
-          return this.fail(state, "protocol", status, report); // looks systemic: stop, keep the rest
+        if (status === 409 || status === 422 || status === 413) {
+          // Batches are atomic server-side: isolate the offending event(s) one by one.
+          if (batch.length === 1) {
+            await this.quarantine(batch[0] as ActivityEventPayload, status);
+            report.quarantined += 1;
+            events = events.slice(1);
+          } else {
+            batchSize = 1;
+          }
+          if (report.quarantined >= QUARANTINE_CIRCUIT_BREAKER) {
+            return await this.fail(state, "protocol", status, report); // looks systemic: stop, keep the rest
+          }
+          continue;
         }
-        continue;
+        // 429, 5xx (including "database is locked" as 500), 503 not configured, anything else: transient.
+        return await this.fail(state, "server", status, report);
       }
-      // 429, 5xx (including "database is locked" as 500), 503 not configured, anything else: transient.
-      return this.fail(state, "server", status, report);
+    } catch (error) {
+      // Storage failed while removing confirmed events or quarantining: report it, lose nothing.
+      log.error("cannot update the event queue", { error: describeError(error) });
+      return this.fail(state, "storage", null, report);
     }
 
     const now = clock.now();

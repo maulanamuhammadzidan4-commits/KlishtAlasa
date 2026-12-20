@@ -21,6 +21,8 @@ const common = {
   host_permissions: ["http://127.0.0.1/*", "http://localhost/*"],
   incognito: "not_allowed",
   options_ui: { page: "options.html", open_in_tab: true },
+  // toolbar button: shows a "!" badge when storage problems threaten data; click opens the options page
+  action: { default_title: "KlishtAlasa Activity Monitor" },
 };
 
 const manifests = {

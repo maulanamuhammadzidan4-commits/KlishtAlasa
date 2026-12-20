@@ -236,15 +236,18 @@ describe("event delivery", () => {
     expect(t.requests).toHaveLength(1);
   });
 
-  it("bounds the queue: the oldest events are dropped first and counted", async () => {
+  it("never deletes valid events because the queue is large (old behaviour dropped the oldest ones)", async () => {
     const t = setup({ handler: () => { throw new TypeError("offline"); } });
     const many = Array.from({ length: 10_005 }, (_, i) => makeEvent(i));
     seed(t.browser, many);
-    await t.app.delivery.flush();
-    expect(evtKeys(t.browser)).toHaveLength(10_000);
-    expect(state(t.browser).trimmed).toBe(5);
-    expect(t.browser.disk[`evt:${many[0]!.event_id}`]).toBeUndefined();
+    const before = evtKeys(t.browser).length;
+    const report = await t.app.delivery.flush();
+    expect(report).toMatchObject({ result: "network", sent: 0, quarantined: 0, remaining: 10_005 });
+    expect(evtKeys(t.browser)).toHaveLength(before);
+    expect(deadKeys(t.browser)).toHaveLength(0);
+    expect(t.browser.disk[`evt:${many[0]!.event_id}`]).toBeDefined(); // the OLDEST event is still there
     expect(t.browser.disk[`evt:${many[10_004]!.event_id}`]).toBeDefined();
+    expect(Object.keys(state(t.browser))).not.toContain("trimmed"); // the drop counter no longer exists
   });
 });
 
@@ -272,15 +275,20 @@ describe("event validation", () => {
     for (const [label, event] of bad) expect(validateEvent(event), label).not.toBeNull();
   });
 
-  it("corrupt queue entries are removed and never sent", async () => {
+  it("corrupt queue entries are never sent and never deleted: they are kept aside under corrupt:", async () => {
     const t = setup();
     seed(t.browser, [makeEvent(1)]);
-    t.browser.disk["evt:garbage"] = { event_id: "x", domain: "http://secret.example/path" };
-    t.browser.disk["evt:invalid-time"] = { ...makeEvent(2), ended_at: "nonsense" };
+    const garbage = { event_id: "x", domain: "http://secret.example/path" };
+    const badTime = { ...makeEvent(2), ended_at: "nonsense" };
+    t.browser.disk["evt:garbage"] = garbage;
+    t.browser.disk["evt:invalid-time"] = badTime;
     const r = await t.app.delivery.flush();
     expect(r.sent).toBe(1);
     expect(JSON.stringify(t.requests)).not.toContain("secret.example");
     expect(evtKeys(t.browser)).toHaveLength(0);
+    expect(t.browser.disk["corrupt:garbage"]).toEqual(garbage); // kept, byte for byte
+    expect(t.browser.disk["corrupt:invalid-time"]).toEqual(badTime);
     expect(await listPendingEvents(createLocalStore(t.browser.api))).toHaveLength(0);
+    expect((await t.app.collectHealth(true)).deadEvents).toBe(2); // visible to the user
   });
 });

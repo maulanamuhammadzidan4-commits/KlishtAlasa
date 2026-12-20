@@ -8,6 +8,7 @@ import {
 } from "../core/config";
 import { STATE_KEY, type DeliveryState } from "../core/delivery";
 import { countPending } from "../core/queue";
+import type { HealthReport } from "../core/health";
 import type { Settings } from "../core/types";
 
 declare const __BROWSER_TARGET__: string;
@@ -52,6 +53,49 @@ async function render(): Promise<void> {
   }
 }
 
+const bytes = (n: number | null): string =>
+  n === null ? "not reported by this browser" : `${(n / 1024).toFixed(0)} KB`;
+
+/** Ask the live background page (its in-memory state matters when storage writes fail). */
+async function renderHealth(): Promise<void> {
+  const reply = (await api.runtime.sendMessage({ type: "get-health" }).catch(() => null)) as
+    | { ok: boolean; health?: HealthReport }
+    | null;
+  const level = $("healthLevel");
+  const issues = $("healthIssues");
+  const dl = $("health");
+  issues.replaceChildren();
+  dl.replaceChildren();
+  const health = reply?.ok ? reply.health : undefined;
+  if (!health) {
+    level.className = "warning";
+    level.textContent = "Health unknown: the background page did not answer.";
+    return;
+  }
+  level.className = health.level;
+  level.textContent = health.level === "ok" ? "OK" : health.level === "warning" ? "Warning" : "PROBLEM";
+  for (const text of health.issues) {
+    const li = document.createElement("li");
+    li.textContent = text;
+    issues.append(li);
+  }
+  const rows: [string, string][] = [
+    ["Events waiting for delivery", health.pendingEvents === null ? "unknown" : String(health.pendingEvents)],
+    ["Events held in memory only", String(health.tracker.unpersistedEvents)],
+    ["Tracking paused", health.tracker.paused ? "YES" : "no"],
+    ["Rejected events kept locally", health.deadEvents === null ? "unknown" : String(health.deadEvents)],
+    ["Browser storage used", bytes(health.bytesInUse)],
+    ["Browser storage quota", bytes(health.quotaBytes)],
+  ];
+  for (const [name, value] of rows) {
+    const dt = document.createElement("dt");
+    dt.textContent = name;
+    const dd = document.createElement("dd");
+    dd.textContent = value;
+    dl.append(dt, dd);
+  }
+}
+
 $("save").addEventListener("click", async () => {
   const apiBaseUrl = normalizeApiBaseUrl($<HTMLInputElement>("apiBaseUrl").value);
   if (apiBaseUrl === null) return say("API URL must be http(s) on 127.0.0.1 or localhost, without query or credentials.");
@@ -72,6 +116,8 @@ $("flush").addEventListener("click", async () => {
     | null;
   say(reply?.ok ? `Result: ${reply.report?.result}, sent: ${reply.report?.sent}` : "Background not reachable.");
   await render();
+  await renderHealth();
 });
 
 void render();
+void renderHealth();

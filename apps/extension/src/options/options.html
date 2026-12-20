@@ -14,6 +14,8 @@
       dt { font-weight: 600; }
       code { font-size: 0.9em; }
       #message { min-height: 1.5rem; margin-top: 0.75rem; }
+      #healthLevel { font-weight: 700; }
+      .ok { color: #2e7d32; } .warning { color: #b26a00; } .error { color: #b00020; }
     </style>
   </head>
   <body>
@@ -33,6 +35,11 @@
     <button id="save">Save</button>
     <button id="flush">Send now</button>
     <div id="message" role="status"></div>
+
+    <h2>Storage health</h2>
+    <p id="healthLevel" role="status"></p>
+    <ul id="healthIssues"></ul>
+    <dl id="health"></dl>
 
     <h2>Status</h2>
     <dl id="status"></dl>

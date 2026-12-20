@@ -25,6 +25,7 @@ interface FakeWindow {
   id: number;
   type: string;
   hidden: boolean; // e.g. a private window the extension cannot see
+  state: string; // "normal" | "minimized"
 }
 interface FakeTab {
   id: number;
@@ -59,10 +60,24 @@ export class FakeBrowser {
     startup: new Emitter<[]>(),
     installed: new Emitter<[]>(),
     message: new Emitter<[unknown, unknown, (r: unknown) => void]>(),
+    actionClicked: new Emitter<[]>(),
   };
 
   /** storage.session: cleared when the browser quits, kept across worker restarts. */
   sessionDisk: Record<string, unknown> = {};
+
+  // ---- failure injection for storage-policy tests ----
+  failWrites: string | null = null; // storage.local.set throws this message
+  failRemoves: string | null = null;
+  failReads: string | null = null;
+  quotaBytes: number | undefined; // storage.local.set throws QUOTA_BYTES when the total would exceed it
+  reportBytesInUse = true; // false: like Firefox < 131 (no getBytesInUse)
+  badge = { text: "", title: "", color: "" };
+  optionsOpened = 0;
+
+  private sizeOf(data: Record<string, unknown>): number {
+    return Object.entries(data).reduce((n, [k, v]) => n + k.length + JSON.stringify(v).length, 0);
+  }
 
   constructor(public disk: Record<string, unknown> = {}) {}
 
@@ -71,7 +86,7 @@ export class FakeBrowser {
       getAll: async (): Promise<WindowInfo[]> =>
         [...this.windows.values()]
           .filter((w) => !w.hidden)
-          .map((w) => ({ id: w.id, type: w.type, focused: w.id === this.focusedWindowId })),
+          .map((w) => ({ id: w.id, type: w.type, state: w.state, focused: w.id === this.focusedWindowId })),
       onFocusChanged: this.e.focusChanged,
       onRemoved: this.e.windowRemoved,
     },
@@ -90,6 +105,7 @@ export class FakeBrowser {
     storage: {
       local: {
         get: async (keys) => {
+          if (this.failReads) throw new Error(this.failReads);
           if (keys === undefined || keys === null) return structuredClone(this.disk);
           const list = Array.isArray(keys) ? keys : [keys];
           const out: Record<string, unknown> = {};
@@ -97,13 +113,19 @@ export class FakeBrowser {
           return out;
         },
         set: async (items) => {
-          for (const [k, v] of Object.entries(items)) {
-            this.disk[k] = JSON.parse(JSON.stringify(v ?? null)); // must be JSON-serialisable
+          if (this.failWrites) throw new Error(this.failWrites);
+          const next = { ...this.disk };
+          for (const [k, v] of Object.entries(items)) next[k] = JSON.parse(JSON.stringify(v ?? null)); // JSON only
+          if (this.quotaBytes !== undefined && this.sizeOf(next) > this.quotaBytes) {
+            throw new Error("QUOTA_BYTES quota exceeded"); // atomic: nothing is written
           }
+          this.disk = next;
         },
         remove: async (keys) => {
+          if (this.failRemoves) throw new Error(this.failRemoves);
           for (const k of Array.isArray(keys) ? keys : [keys]) delete this.disk[k];
         },
+        getBytesInUse: async () => this.sizeOf(this.disk),
       },
     },
     // session area is added below (needs `this`)
@@ -123,10 +145,27 @@ export class FakeBrowser {
           this.e.message.emit(message, {}, resolve);
         }),
       getURL: (path) => `chrome-extension://fake-extension-id${path}`,
+      openOptionsPage: async () => {
+        this.optionsOpened += 1;
+      },
+    },
+    action: {
+      setBadgeText: ({ text }) => {
+        this.badge.text = text;
+      },
+      setBadgeBackgroundColor: ({ color }) => {
+        this.badge.color = color;
+      },
+      setTitle: ({ title }) => {
+        this.badge.title = title;
+      },
+      onClicked: this.e.actionClicked,
     },
   };
 
   constructorDone = ((): true => {
+    Object.defineProperty(this.api.storage.local, "QUOTA_BYTES", { get: () => this.quotaBytes });
+    if (!this.reportBytesInUse) delete (this.api.storage.local as { getBytesInUse?: unknown }).getBytesInUse;
     this.api.storage.session = {
       get: async (keys) => {
         if (keys === undefined || keys === null) return structuredClone(this.sessionDisk);
@@ -146,7 +185,7 @@ export class FakeBrowser {
 
   openWindow(url: string, options: { focus?: boolean; type?: string; hidden?: boolean } = {}): { windowId: number; tabId: number } {
     const windowId = this.nextId++;
-    this.windows.set(windowId, { id: windowId, type: options.type ?? "normal", hidden: options.hidden ?? false });
+    this.windows.set(windowId, { id: windowId, type: options.type ?? "normal", hidden: options.hidden ?? false, state: "normal" });
     const tabId = this.addTab(windowId, url, true);
     if (options.focus ?? true) this.focusWindow(windowId);
     return { windowId, tabId };
@@ -206,6 +245,28 @@ export class FakeBrowser {
   /** Focus returns to a window without an event. */
   focusSilently(windowId: number): void {
     this.focusedWindowId = windowId;
+  }
+
+  /**
+   * Minimize a window. `firefoxQuirk` reproduces what a real Firefox 162 does (verified): the
+   * minimized window keeps focused=true and NO event fires. Otherwise (Chromium-like) focus is lost
+   * and onFocusChanged(-1) fires.
+   */
+  minimizeWindow(windowId: number, options: { firefoxQuirk?: boolean } = {}): void {
+    const w = this.windows.get(windowId);
+    if (!w) throw new Error("no such window");
+    w.state = "minimized";
+    if (!options.firefoxQuirk && this.focusedWindowId === windowId) {
+      this.focusedWindowId = -1;
+      this.e.focusChanged.emit(-1);
+    }
+  }
+
+  restoreWindow(windowId: number): void {
+    const w = this.windows.get(windowId);
+    if (!w) throw new Error("no such window");
+    w.state = "normal";
+    this.focusWindow(windowId);
   }
 
   /** The user switches to another application. */

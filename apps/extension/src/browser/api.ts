@@ -12,6 +12,8 @@ export interface WindowInfo {
   id?: number;
   focused: boolean;
   type?: string;
+  /** "minimized" matters: Firefox keeps reporting focused=true for a minimized window, with no event. */
+  state?: string;
 }
 
 export interface TabInfo {
@@ -47,6 +49,10 @@ export interface ExtensionApi {
       get(keys?: string | string[] | null): Promise<Record<string, unknown>>;
       set(items: Record<string, unknown>): Promise<void>;
       remove(keys: string | string[]): Promise<void>;
+      /** Not available everywhere (Firefox < 131). */
+      getBytesInUse?(keys: string | string[] | null): Promise<number>;
+      /** Chrome exposes the quota; Firefox does not. */
+      QUOTA_BYTES?: number;
     };
     /** Cleared whenever the browser restarts or the extension is reloaded; survives worker restarts. */
     session?: {
@@ -67,6 +73,13 @@ export interface ExtensionApi {
     >;
     sendMessage(message: unknown): Promise<unknown>;
     getURL(path: string): string;
+    openOptionsPage?(): Promise<void>;
+  };
+  action?: {
+    setBadgeText(details: { text: string }): unknown;
+    setBadgeBackgroundColor(details: { color: string }): unknown;
+    setTitle(details: { title: string }): unknown;
+    onClicked: ExtEvent<() => void>;
   };
 }
 

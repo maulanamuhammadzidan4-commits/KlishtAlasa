@@ -7,11 +7,14 @@
 
 import type { ExtensionApi } from "./browser/api";
 import { createForegroundSource } from "./browser/foreground";
+import { createBadge } from "./browser/badge";
 import { createSessionMarker } from "./browser/session";
 import { createLocalStore } from "./browser/storage";
 import { SETTINGS_KEY } from "./core/config";
 import { DeliveryService, type FlushReport } from "./core/delivery";
+import { assessHealth, type HealthReport } from "./core/health";
 import { createLogger, describeError, type LogSink } from "./core/log";
+import { CORRUPT_PREFIX, DEAD_PREFIX, EVENT_PREFIX } from "./core/queue";
 import { ForegroundTracker } from "./core/tracker";
 import type { Clock } from "./core/types";
 
@@ -31,7 +34,7 @@ export const POLL_MS = 3_000;
 /** Late re-check after focus events: the reported state can lag the event slightly. */
 export const SETTLE_MS = 400;
 
-export type RuntimeMessage = { type: "flush-now" } | { type: "settings-changed" };
+export type RuntimeMessage = { type: "flush-now" } | { type: "settings-changed" } | { type: "get-health" };
 
 export interface AppOptions {
   api: ExtensionApi;
@@ -92,6 +95,7 @@ export function createApp(options: AppOptions) {
       await refreshSecrets();
       await tracker.trigger("heartbeat");
       await delivery.flush();
+      await collectHealth(true); // full storage scan once a minute
     });
 
   const ensureAlarm = (): Promise<void> =>
@@ -104,9 +108,48 @@ export function createApp(options: AppOptions) {
       }
     });
 
+  const badge = createBadge(api);
+
+  /** Cheap part (in memory) is refreshed constantly; the storage scan only once a minute / on demand. */
+  let scan = { pendingEvents: null as number | null, deadEvents: null as number | null, bytesInUse: null as number | null, quotaBytes: null as number | null, storageReadError: null as string | null };
+
+  const collectHealth = async (rescan: boolean): Promise<HealthReport> => {
+    if (rescan) {
+      try {
+        const keys = Object.keys(await store.getAll());
+        const area = api.storage.local;
+        let bytesInUse: number | null = null;
+        try {
+          bytesInUse = typeof area.getBytesInUse === "function" ? await area.getBytesInUse(null) : null;
+        } catch {
+          bytesInUse = null;
+        }
+        scan = {
+          pendingEvents: keys.filter((k) => k.startsWith(EVENT_PREFIX)).length,
+          deadEvents: keys.filter((k) => k.startsWith(DEAD_PREFIX) || k.startsWith(CORRUPT_PREFIX)).length,
+          bytesInUse,
+          quotaBytes: typeof area.QUOTA_BYTES === "number" ? area.QUOTA_BYTES : null,
+          storageReadError: null,
+        };
+      } catch (error) {
+        scan = { ...scan, pendingEvents: null, deadEvents: null, storageReadError: describeError(error) };
+      }
+    }
+    let state = null;
+    try {
+      state = await delivery.getState();
+    } catch {
+      state = null;
+    }
+    const report = assessHealth({ tracker: tracker.getHealth(), delivery: state, ...scan });
+    badge.show(report.level, report.issues[0] ?? "");
+    return report;
+  };
+
   /** One re-check of the real foreground state. */
   const pollOnce = async (): Promise<void> => {
     await tracker.trigger("poll");
+    await collectHealth(false); // in-memory tracker health only: updates the badge quickly
   };
 
   let polling = false;
@@ -116,11 +159,14 @@ export function createApp(options: AppOptions) {
     }).then(() => schedule(pollLoop, POLL_MS)); // keep polling even after a failed round
   };
 
-  const handleMessage = async (message: RuntimeMessage): Promise<FlushReport | null> => {
+  const handleMessage = async (message: RuntimeMessage): Promise<FlushReport | HealthReport | null> => {
     await refreshSecrets();
+    if (message.type === "get-health") return collectHealth(true);
     if (message.type === "settings-changed") await delivery.resetBackoff();
     if (message.type === "flush-now" || message.type === "settings-changed") {
-      return delivery.flush({ force: true });
+      const report = await delivery.flush({ force: true });
+      await collectHealth(true);
+      return report;
     }
     return null;
   };
@@ -151,6 +197,9 @@ export function createApp(options: AppOptions) {
       void tracker.trigger("startup", { restart: true });
       void ensureAlarm();
     });
+    api.action?.onClicked.addListener(() => {
+      void api.runtime.openOptionsPage?.();
+    });
     api.runtime.onInstalled.addListener(() => {
       void tracker.trigger("installed");
       void ensureAlarm();
@@ -161,9 +210,9 @@ export function createApp(options: AppOptions) {
     });
     api.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       const type = (message as { type?: unknown } | null)?.type;
-      if (type !== "flush-now" && type !== "settings-changed") return false;
+      if (type !== "flush-now" && type !== "settings-changed" && type !== "get-health") return false;
       handleMessage(message as RuntimeMessage).then(
-        (report) => sendResponse({ ok: true, report }),
+        (report) => sendResponse(type === "get-health" ? { ok: true, health: report } : { ok: true, report }),
         (error: unknown) => sendResponse({ ok: false, error: describeError(error) }),
       );
       return true; // asynchronous response
@@ -179,7 +228,7 @@ export function createApp(options: AppOptions) {
     }
   }
 
-  return { tracker, delivery, store, log, start, tick, pollOnce, handleMessage, refreshSecrets };
+  return { tracker, delivery, store, log, start, tick, pollOnce, handleMessage, refreshSecrets, collectHealth };
 }
 
 export type App = ReturnType<typeof createApp>;
