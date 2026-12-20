@@ -23,9 +23,9 @@ def launch(args, profile, ext_dir, host_rules):
         o = webdriver.FirefoxOptions(); o.binary_location = args.binary
         o.add_argument("-profile"); o.add_argument(profile)
         o.set_preference("network.dns.localDomains", ",".join(e.HOSTS))
-        o.set_preference("extensions.webextensions.uuids", json.dumps({e.FIREFOX_GECKO_ID: e.FIREFOX_UUID}))
         d = webdriver.Firefox(options=o, service=webdriver.FirefoxService(executable_path=args.driver))
         d.install_addon(str(ext_dir), temporary=True)  # temporary add-ons must be re-installed after a restart
+        time.sleep(1)
         return d, "firefox", d.capabilities.get("moz:processID")
     o = webdriver.ChromeOptions(); o.binary_location = args.binary
     for a in ["--no-sandbox", "--disable-dev-shm-usage", f"--user-data-dir={profile}", "--no-first-run",
@@ -45,10 +45,7 @@ def run(args):
     profile = os.path.join(tmp, "profile"); os.makedirs(profile)
     pages, page_port = e.start_pages()
     firefox = args.browser == "firefox"
-    origin = f"moz-extension://{e.FIREFOX_UUID}" if firefox else f"chrome-extension://{e.CHROME_ID}"
-    ext_base = origin
     ext_dir = e.ROOT / ("dist/firefox" if firefox else "dist/chrome")
-    backend, port = e.start_backend(tmp, [origin])
     host_rules = ", ".join(f"MAP {h} 127.0.0.1" for h in e.HOSTS)
     checks = []
 
@@ -70,6 +67,10 @@ def run(args):
         # ---- run 1: browse, then crash ----
         d, xclass, pid = launch(args, profile, ext_dir, host_rules)
         e.log(f"run 1: {d.capabilities.get('browserName')} {d.capabilities.get('browserVersion')} pid={pid}")
+        # the Firefox UUID is random per profile: discover it, then allow exactly that origin on the backend
+        origin = ext_base = f"moz-extension://{e.discover_firefox_uuid(d)}" if firefox else f"chrome-extension://{e.CHROME_ID}"
+        backend, port = e.start_backend(tmp, [origin])
+        e.log(f"run 1 extension origin: {origin}")
         time.sleep(2); win = e.browser_window(xclass); e.x("windowfocus", win)
         main = d.current_window_handle
         configure_and_status(d, main)
@@ -93,6 +94,9 @@ def run(args):
         # ---- run 2: restart with the same profile ----
         d, xclass, pid = launch(args, profile, ext_dir, host_rules)
         e.log("run 2: browser restarted with the same profile"); time.sleep(4)
+        if firefox:
+            again = f"moz-extension://{e.discover_firefox_uuid(d)}"
+            check("Firefox keeps the same moz-extension UUID after a restart with the same profile", again == origin, f"{origin} -> {again}")
         main = d.current_window_handle
         win = e.browser_window(xclass); e.x("windowfocus", win)
         d.get(f"http://beta.example.test:{page_port}/"); time.sleep(1)  # restarted browser shows something else
@@ -122,7 +126,9 @@ def run(args):
         try: d.quit()
         except Exception: pass
     finally:
-        backend.terminate(); pages.shutdown()
+        try: backend.terminate()
+        except NameError: pass
+        pages.shutdown()
     e.log(f"RESULT: {sum(checks)}/{len(checks)} checks passed")
     return 0 if all(checks) else 1
 
