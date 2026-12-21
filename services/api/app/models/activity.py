@@ -26,8 +26,12 @@ class ActivityCategory(StrEnum):
 
 class ClassificationSource(StrEnum):
     RULE = "rule"
+    # Legacy: a manual correction of ONE event made before domain overrides existed. Kept untouched
+    # by override changes (an explicit per-event decision); no new rows get this value.
     USER = "user"
     UNKNOWN = "unknown"
+    # Classified by a persistent domain override (a manual decision, applied to the whole domain).
+    OVERRIDE = "override"
 
 
 class ActivitySource(StrEnum):

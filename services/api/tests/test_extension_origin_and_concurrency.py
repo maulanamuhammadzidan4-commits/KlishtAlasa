@@ -17,6 +17,7 @@ from app.main import app
 from app.models.activity import ActivityEvent, ClassificationSource
 from app.schemas.activity import ActivityEventIn
 from app.services import activities as activity_service
+from app.services import domain_overrides as override_service
 
 INGEST = "/api/v1/extension/activity-events"
 FIREFOX_ORIGIN = "moz-extension://3f1c2a9e-5b7d-4c1e-9a2b-0d4e6f8a1b23"  # example UUID
@@ -263,7 +264,7 @@ def test_unrelated_integrity_error_is_not_retried_or_swallowed(two_sessions, mon
         # Violates the category CHECK constraint (mimics the service's enum return shape).
         return SimpleNamespace(value="not-a-category"), ClassificationSource.RULE
 
-    monkeypatch.setattr(activity_service, "classify_domain", bad_classifier)
+    monkeypatch.setattr(override_service, "classify_domain", bad_classifier)
     with pytest.raises(IntegrityError):
         activity_service.ingest_events(a, [make_event()])
     assert calls["n"] == 1  # no retry

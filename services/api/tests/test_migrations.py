@@ -43,7 +43,7 @@ def test_upgrade_from_empty_database(db_path):
     with sqlite3.connect(db_path) as conn:
         version = conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
         cols = {r[1] for r in conn.execute("PRAGMA table_info(goals)")}
-    assert version == "0002"  # current head
+    assert version == "0003"  # current head
     assert cols == {
         "id", "title", "description", "category", "parent_goal_id",
         "priority", "status", "target_date", "created_at", "updated_at",
@@ -159,3 +159,97 @@ def test_downgrade_to_0001_removes_only_activity_events(db_path):
     assert alembic(db_path, "downgrade", "0001").returncode == 0
     assert "activity_events" not in tables(db_path)
     assert "goals" in tables(db_path)
+
+
+# ---------- domain_classification_overrides (0003) ----------
+
+ROW_TS = "2026-12-16 09:00:00"
+
+
+def _insert_event(conn, n, domain, category, source):
+    conn.execute(
+        "INSERT INTO activity_events (id, event_id, source, browser, domain, started_at, ended_at, "
+        "duration_seconds, category, classification_source, created_at) "
+        "VALUES (?, ?, 'browser', 'firefox', ?, ?, '2026-12-16 09:10:00', 600, ?, ?, ?)",
+        (f"id{n}", f"ev{n}", domain, ROW_TS, category, source, ROW_TS),
+    )
+
+
+def test_upgrade_0002_to_0003_preserves_every_existing_row(db_path):
+    assert alembic(db_path, "upgrade", "0002").returncode == 0
+    with sqlite3.connect(db_path) as conn:
+        _insert_event(conn, 1, "netflix.com", "entertainment", "rule")
+        _insert_event(conn, 2, "mystery.example", "unclassified", "unknown")
+        _insert_event(conn, 3, "netflix.com", "research", "user")  # a legacy per-event correction
+    with sqlite3.connect(db_path) as conn:
+        before = conn.execute("SELECT * FROM activity_events ORDER BY id").fetchall()
+
+    result = alembic(db_path, "upgrade", "head")
+    assert result.returncode == 0, result.stderr
+
+    with sqlite3.connect(db_path) as conn:
+        after = conn.execute("SELECT * FROM activity_events ORDER BY id").fetchall()
+        indexes = {r[1] for r in conn.execute("PRAGMA index_list(activity_events)")}
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(activity_events)")]
+    assert after == before  # byte-for-byte identical data, same column order
+    assert {
+        "ix_activity_events_event_id", "ix_activity_events_started_at",
+        "ix_activity_events_domain_started_at", "ix_activity_events_category_started_at",
+    } <= indexes
+    assert cols[-2:] == ["classification_source", "created_at"]
+    assert "domain_classification_overrides" in tables(db_path)
+    assert alembic(db_path, "check").returncode == 0  # models and migrations agree
+
+
+def test_0003_accepts_override_source_and_still_rejects_others(db_path):
+    assert alembic(db_path, "upgrade", "head").returncode == 0
+    with sqlite3.connect(db_path) as conn:
+        _insert_event(conn, 1, "example.org", "other", "override")  # now allowed
+        for n, bad in enumerate(("ai", "OVERRIDE", ""), start=2):
+            with pytest.raises(sqlite3.IntegrityError):
+                _insert_event(conn, n, "example.org", "other", bad)
+
+
+def test_override_table_constraints(db_path):
+    assert alembic(db_path, "upgrade", "head").returncode == 0
+    with sqlite3.connect(db_path) as conn:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(domain_classification_overrides)")}
+        assert cols == {"domain", "category", "created_at", "updated_at"}
+
+        def insert(domain, category="learning"):
+            conn.execute(
+                "INSERT INTO domain_classification_overrides VALUES (?, ?, ?, ?)",
+                (domain, category, ROW_TS, ROW_TS),
+            )
+
+        insert("example.org")
+        for domain, category in (
+            ("example.org", "other"),  # duplicate domain
+            ("EXAMPLE.org", "other"),  # not normalized (lowercase enforced by the database too)
+            ("a.example.org", "gaming"),  # invalid category
+            ("", "other"),  # empty domain
+            ("x" * 254, "other"),  # too long
+        ):
+            with pytest.raises(sqlite3.IntegrityError):
+                insert(domain, category)
+
+
+def test_downgrade_0003_keeps_manual_decisions_and_drops_only_the_override_table(db_path):
+    assert alembic(db_path, "upgrade", "head").returncode == 0
+    with sqlite3.connect(db_path) as conn:
+        _insert_event(conn, 1, "netflix.com", "research", "override")
+        _insert_event(conn, 2, "netflix.com", "other", "user")
+        _insert_event(conn, 3, "khanacademy.org", "learning", "rule")
+        conn.execute("INSERT INTO domain_classification_overrides VALUES ('netflix.com','research',?,?)", (ROW_TS, ROW_TS))
+
+    result = alembic(db_path, "downgrade", "0002")
+    assert result.returncode == 0, result.stderr
+    assert "domain_classification_overrides" not in tables(db_path)
+    with sqlite3.connect(db_path) as conn:
+        rows = dict(conn.execute("SELECT id, classification_source FROM activity_events"))
+        assert rows == {"id1": "user", "id2": "user", "id3": "rule"}  # nothing lost, nothing rejected
+        assert conn.execute("SELECT count(*) FROM activity_events").fetchone()[0] == 3
+        with pytest.raises(sqlite3.IntegrityError):  # the narrower CHECK is back
+            _insert_event(conn, 4, "example.org", "other", "override")
+
+    assert alembic(db_path, "upgrade", "head").returncode == 0  # and forward again

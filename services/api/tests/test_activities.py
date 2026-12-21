@@ -298,7 +298,8 @@ def test_retry_after_user_correction_does_not_overwrite_it(ingest, ext_client):
     ext_client.patch(f"{ACTIVITIES}/{activity['id']}/classification", json={"category": "other"})
     assert ingest(event)["data"]["duplicates"] == 1  # not a conflict
     after = ext_client.get(ACTIVITIES).json()["data"][0]
-    assert after["category"] == "other" and after["classification_source"] == "user"
+    # the correction is a domain override now (source "override"); the retry must not undo it
+    assert after["category"] == "other" and after["classification_source"] == "override"
 
 
 # ---------------- automatic classification ----------------
@@ -510,24 +511,27 @@ def test_manual_correction(ingest, ext_client):
     assert r.status_code == 200
     data = r.json()["data"]
     assert data["category"] == "learning"
-    assert data["classification_source"] == "user"
+    assert data["classification_source"] == "override"  # a manual decision for the whole domain
     assert data["id"] == activity["id"]
     persisted = _first(ext_client)
-    assert (persisted["category"], persisted["classification_source"]) == ("learning", "user")
+    assert (persisted["category"], persisted["classification_source"]) == ("learning", "override")
 
 
-def test_correction_overrides_rule_and_affects_only_that_event(ingest, ext_client):
-    ingest(ev("netflix.com"), ev("netflix.com", start=T0 + timedelta(hours=1)))
-    first, second = sorted(ext_client.get(ACTIVITIES).json()["data"], key=lambda a: a["started_at"])
+def test_correction_overrides_rule_and_applies_to_the_whole_domain(ingest, ext_client):
+    """Behaviour change (domain-level overrides): one correction classifies the DOMAIN."""
+    ingest(ev("netflix.com"), ev("netflix.com", start=T0 + timedelta(hours=1)), ev("khanacademy.org"))
+    items = ext_client.get(ACTIVITIES).json()["data"]
+    first = min((a for a in items if a["domain"] == "netflix.com"), key=lambda a: a["started_at"])
     ext_client.patch(f"{ACTIVITIES}/{first['id']}/classification", json={"category": "research"})
-    items = {a["id"]: a for a in ext_client.get(ACTIVITIES).json()["data"]}
-    assert items[first["id"]]["category"] == "research"
-    assert items[second["id"]]["category"] == "entertainment"
-    assert items[second["id"]]["classification_source"] == "rule"
-    # Future events from the same domain are still rule-classified.
+    items = ext_client.get(ACTIVITIES).json()["data"]
+    netflix = [a for a in items if a["domain"] == "netflix.com"]
+    assert [(a["category"], a["classification_source"]) for a in netflix] == [("research", "override")] * 2
+    other = next(a for a in items if a["domain"] == "khanacademy.org")
+    assert (other["category"], other["classification_source"]) == ("learning", "rule")  # other domains untouched
+    # Future events from the same domain inherit the override.
     ingest(ev("netflix.com", start=T0 + timedelta(hours=5)))
     newest = ext_client.get(ACTIVITIES, params={"limit": 1}).json()["data"][0]
-    assert newest["category"] == "entertainment" and newest["classification_source"] == "rule"
+    assert newest["category"] == "research" and newest["classification_source"] == "override"
 
 
 def test_correction_can_target_every_category(ingest, ext_client):
@@ -535,7 +539,7 @@ def test_correction_can_target_every_category(ingest, ext_client):
     activity_id = _first(ext_client)["id"]
     for category in ("learning", "research", "entertainment", "communication", "other", "unclassified"):
         r = ext_client.patch(f"{ACTIVITIES}/{activity_id}/classification", json={"category": category})
-        assert r.status_code == 200 and r.json()["data"]["classification_source"] == "user"
+        assert r.status_code == 200 and r.json()["data"]["classification_source"] == "override"
 
 
 @pytest.mark.parametrize("body", [{"category": "gaming"}, {"category": None}, {}, {"category": "other", "domain": "x.org"}, {"category": "other", "classification_source": "rule"}])

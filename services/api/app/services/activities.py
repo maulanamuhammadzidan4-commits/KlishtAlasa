@@ -22,7 +22,7 @@ from app.schemas.activity import (
     IngestResult,
     SummaryPeriod,
 )
-from app.services.classification import classify_domain
+from app.services import domain_overrides
 
 
 def _payload(event: ActivityEventIn | ActivityEvent) -> tuple:
@@ -43,6 +43,8 @@ def _validate_range(start_at: datetime | None, end_at: datetime | None) -> None:
 
 
 def _ingest_once(db: Session, events: list[ActivityEventIn]) -> IngestResult:
+    # One query for every domain in the batch (no per-event lookups).
+    overrides = domain_overrides.load_overrides(db, (e.domain for e in events))
     existing = {
         row.event_id: row
         for row in db.scalars(
@@ -71,7 +73,7 @@ def _ingest_once(db: Session, events: list[ActivityEventIn]) -> IngestResult:
                 )
             continue
 
-        category, source = classify_domain(event.domain)
+        category, source = domain_overrides.classify_with_overrides(event.domain, overrides)
         to_insert[key] = ActivityEvent(
             event_id=key,
             source=ActivitySource.BROWSER.value,
@@ -88,6 +90,15 @@ def _ingest_once(db: Session, events: list[ActivityEventIn]) -> IngestResult:
         raise ConflictError("The batch contains conflicting event IDs; nothing was stored.", conflicts)
 
     db.add_all(to_insert.values())
+    db.flush()  # the first INSERT takes SQLite's write lock: no override can change from here on
+    if to_insert:
+        # Re-check under the lock. An override written between the lookup above and this point
+        # (a user classifying a domain while the extension delivers) must not leave stale rows.
+        current = domain_overrides.load_overrides(db, (row.domain for row in to_insert.values()))
+        for row in to_insert.values():  # assigning an unchanged value emits no UPDATE
+            category, source = domain_overrides.classify_with_overrides(row.domain, current)
+            row.category = category.value
+            row.classification_source = source.value
     db.commit()
     return IngestResult(received=len(events), accepted=len(to_insert), duplicates=duplicates)
 
@@ -220,12 +231,19 @@ def summarize(
 
 
 def update_classification(db: Session, activity_id: UUID, category: str) -> ActivityEvent:
-    """Manual correction of ONE event; never touches other events of the domain."""
+    """Manual classification of an activity = a persistent classification of its DOMAIN.
+
+    Creates or updates the domain override (re-classifying the domain's rows, see
+    ``domain_overrides``). The addressed event itself is always set to the chosen category with
+    source ``override``, even if it carried a legacy per-event ``user`` decision: acting on it
+    is an explicit, newer decision.
+    """
     activity = db.get(ActivityEvent, str(activity_id))
     if activity is None:
         raise NotFoundError("Activity not found.")
+    domain_overrides.apply_override(db, activity.domain, category)
     activity.category = category
-    activity.classification_source = ClassificationSource.USER.value
+    activity.classification_source = ClassificationSource.OVERRIDE.value
     db.commit()
     db.refresh(activity)
     return activity

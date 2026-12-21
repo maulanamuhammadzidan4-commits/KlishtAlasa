@@ -161,3 +161,33 @@ class ActivitySummary(BaseModel):
     by_category: list[CategoryTotal]
     by_domain: list[DomainTotal]
     domain_count: int
+
+
+class DomainOverrideUpsert(BaseModel):
+    """PUT body. The domain comes from the path (normalized server-side)."""
+
+    model_config = ConfigDict(extra="forbid", use_enum_values=True)
+
+    category: ActivityCategory
+
+
+class DomainOverrideRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    domain: str
+    category: ActivityCategory
+    created_at: datetime
+    updated_at: datetime
+
+
+class DomainOverrideApplied(DomainOverrideRead):
+    """PUT response: the override plus how many stored activities were re-classified."""
+
+    affected_activities: int
+
+
+class DomainOverrideRemoved(BaseModel):
+    """DELETE response: how many stored activities fell back to the rule result / unclassified."""
+
+    domain: str
+    affected_activities: int
