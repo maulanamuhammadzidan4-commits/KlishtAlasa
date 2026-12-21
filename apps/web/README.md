@@ -3,7 +3,7 @@
 React + TypeScript + Vite + Tailwind CSS + shadcn/ui-compatible shell, React Router, and TanStack Query.
 Baseline docs: `docs/ARCHITECTURE.md`, `docs/API.md`, `docs/DATABASE.md`, `docs/ROADMAP.md`.
 
-Status: **bootstrap only**. Provides the application shell, reusable layout panels, environment configuration, typed API client wrapper, and placeholder routes for Dashboard (`/`) and Schedule (`/schedule`).
+Status: **Goal Management (`/goals`) and Activity Monitor (`/activities`) integrated** with the FastAPI backend API; **Dashboard (`/`)** and **Schedule (`/schedule`)** remain placeholder shells preserving the approved layout compositions until Tasks & Schedule endpoints are implemented.
 
 ## Requirements
 
@@ -41,7 +41,7 @@ Vite exposes variables prefixed with `VITE_` (see `.env.example`):
 
 - `VITE_API_BASE_URL` — Base URL for the FastAPI backend API (default: `http://127.0.0.1:8000/api/v1`).
 
-Never commit `.env` or secrets.
+Never commit `.env` or `.env.local` or secrets.
 
 ## Directory Layout
 
@@ -51,14 +51,16 @@ apps/web/
 ├── src/
 │   ├── app/                App providers and router configuration
 │   ├── components/
-│   │   ├── layout/         AppShell, PageHeader, WorkspacePanel, EmptyPanelState
-│   │   └── ui/             shadcn/ui-compatible primitives (Badge, Button, Card, Separator)
+│   │   ├── layout/         AppShell, PageHeader, WorkspacePanel, EmptyPanelState, ErrorAlert, PaginationControls
+│   │   └── ui/             shadcn/ui-compatible primitives (Badge, Button, Card, Input, Label, Select, Separator, Textarea)
 │   ├── features/
+│   │   ├── activities/     Activity Monitor summary, event list, detail & manual classification
 │   │   ├── dashboard/      Placeholder panels for Today Activities, Reminders, To-do List, Detail
+│   │   ├── goals/          Goal Management list, detail, form, validation, and queries
 │   │   └── schedule/       Placeholder panels for Templates, Schedule Timeline, Summary
 │   ├── hooks/              Reusable React hooks
-│   ├── lib/                env config, apiRequest client, QueryClient, cn() utility
-│   ├── pages/              Route-level page components (DashboardPage, SchedulePage, NotFoundPage)
+│   ├── lib/                env config, apiRequest client, QueryClient, pagination, cn() utility
+│   ├── pages/              Route-level pages (DashboardPage, GoalsPage, ActivitiesPage, SchedulePage, NotFoundPage)
 │   ├── styles/             Tailwind CSS v4 + shadcn/ui CSS variables (globals.css)
 │   ├── test/               Vitest setup
 │   ├── types/              Shared API contract types

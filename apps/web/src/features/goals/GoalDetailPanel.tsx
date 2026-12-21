@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Archive, AlertCircle, Loader2, Pencil } from "lucide-react";
+import { Archive, CheckCircle2, Loader2, Pencil } from "lucide-react";
 
+import { ErrorAlert } from "@/components/layout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
@@ -17,8 +18,9 @@ export interface GoalDetailPanelProps {
   goalsById: Map<string, Goal>;
   isArchiving: boolean;
   archiveError: Error | null;
+  successMessage?: string | null;
   onEdit: (goal: Goal) => void;
-  onArchive: (goalId: string) => Promise<void>;
+  onArchive: (goalId: string) => Promise<boolean>;
 }
 
 function formatUtcTimestamp(iso: string): string {
@@ -37,6 +39,7 @@ export function GoalDetailPanel({
   goalsById,
   isArchiving,
   archiveError,
+  successMessage,
   onEdit,
   onArchive,
 }: GoalDetailPanelProps) {
@@ -54,21 +57,13 @@ export function GoalDetailPanel({
 
   if (isError) {
     return (
-      <div
-        role="alert"
-        className="space-y-3 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
-      >
-        <div className="flex items-start gap-2">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <div>
-            <p className="font-medium">Failed to load goal details</p>
-            <p className="mt-0.5 text-[11px]">{error.message}</p>
-          </div>
-        </div>
-        <Button type="button" variant="outline" size="sm" onClick={() => refetch()}>
-          Retry
-        </Button>
-      </div>
+      <ErrorAlert
+        title="Failed to load goal details"
+        error={error}
+        onRetry={() => {
+          void refetch();
+        }}
+      />
     );
   }
 
@@ -85,8 +80,10 @@ export function GoalDetailPanel({
     if (!goal) {
       return;
     }
-    await onArchive(goal.id);
-    setConfirmingArchive(false);
+    const succeeded = await onArchive(goal.id);
+    if (succeeded) {
+      setConfirmingArchive(false);
+    }
   }
 
   return (
@@ -144,12 +141,15 @@ export function GoalDetailPanel({
         </div>
       </dl>
 
-      {archiveError ? (
+      <ErrorAlert error={archiveError} className="px-3 py-2" />
+
+      {successMessage ? (
         <div
-          role="alert"
-          className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+          role="status"
+          className="flex items-center gap-2 rounded-md border border-emerald-600/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-400"
         >
-          {archiveError.message}
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{successMessage}</span>
         </div>
       ) : null}
 

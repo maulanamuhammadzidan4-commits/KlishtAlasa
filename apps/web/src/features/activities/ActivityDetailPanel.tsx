@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { CheckCircle2, Info } from "lucide-react";
 
+import { ErrorAlert } from "@/components/layout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -15,7 +16,6 @@ import {
   formatLocalTimestamp,
   formatObservedDuration,
 } from "@/features/activities/period";
-import { ApiClientError } from "@/lib/api-client";
 import {
   ACTIVITY_CATEGORIES,
   type ActivityCategory,
@@ -165,29 +165,13 @@ export function ActivityDetailPanel({
         <div className="flex items-start gap-1.5 text-[11px] text-muted-foreground">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>
-            Manual correction updates only this event and sets classification
-            source to User.
+            Manual correction updates only this single event and sets
+            classification source to User (rule-classified and other events for
+            this domain remain unchanged).
           </span>
         </div>
 
-        {updateError ? (
-          <div
-            role="alert"
-            className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-          >
-            <p className="font-medium">{updateError.message}</p>
-            {updateError instanceof ApiClientError &&
-            updateError.details?.length ? (
-              <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px]">
-                {updateError.details.map((detail, index) => (
-                  <li key={`${detail.field}-${index}`}>
-                    {detail.field}: {detail.issue}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </div>
-        ) : null}
+        <ErrorAlert error={updateError} className="px-3 py-2" />
 
         {lastUpdatedCategory ? (
           <div

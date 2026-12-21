@@ -328,7 +328,7 @@ describe("Activity Monitor", () => {
       screen.getAllByText("End date must be on or after start date.").length,
     ).toBeGreaterThanOrEqual(1);
 
-    fireEvent.click(screen.getByRole("button", { name: "Today" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reset to Today" }));
 
     // Pagination Next / Previous with limit = 20
     fireEvent.change(screen.getByLabelText("Events per page"), {
@@ -715,6 +715,52 @@ describe("Activity Monitor", () => {
     expect(
       within(listSection).getByRole("button", { name: "Previous" }),
     ).toBeEnabled();
+  });
+
+  it("toggles domain filter from Domain Breakdown and clarifies period totals", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/activities/summary?")) {
+        return jsonResponse({ data: buildSummary(SAMPLE_ACTIVITIES) });
+      }
+      const parsed = new URL(url);
+      const domain = parsed.searchParams.get("domain");
+      const filtered = domain
+        ? SAMPLE_ACTIVITIES.filter((item) => item.domain === domain)
+        : SAMPLE_ACTIVITIES;
+      return jsonResponse({
+        data: filtered,
+        meta: { limit: 50, offset: 0, total: filtered.length },
+      });
+    });
+
+    renderActivitiesRoute();
+
+    const domainSection = await screen.findByRole("region", {
+      name: "Domain breakdown",
+    });
+    const domainButton = await within(domainSection).findByRole("button", {
+      name: "docs.python.org",
+    });
+
+    // Click to activate domain filter
+    fireEvent.click(domainButton);
+
+    expect(await screen.findByText("Full period totals")).toBeInTheDocument();
+    expect(within(domainSection).getByText("Filtered")).toBeInTheDocument();
+    expect(screen.getByLabelText("Filter by domain")).toHaveValue(
+      "docs.python.org",
+    );
+
+    // Click again to toggle domain filter off
+    fireEvent.click(
+      within(domainSection).getByRole("button", { name: "docs.python.org" }),
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByText("Full period totals")).not.toBeInTheDocument();
+    });
+    expect(screen.getByLabelText("Filter by domain")).toHaveValue("");
   });
 
   it("converts local calendar date ranges to UTC ISO-8601 strings", () => {

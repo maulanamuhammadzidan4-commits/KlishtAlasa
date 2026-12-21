@@ -1,14 +1,13 @@
-import { AlertCircle, Clock, Globe, Info, Layers, Loader2 } from "lucide-react";
+import { Clock, Globe, Info, Layers, Loader2 } from "lucide-react";
 
+import { ErrorAlert, WorkspacePanel } from "@/components/layout";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { WorkspacePanel } from "@/components/layout";
 import { ACTIVITY_CATEGORY_LABELS } from "@/features/activities/labels";
 import {
   formatLocalTimestamp,
   formatObservedDuration,
 } from "@/features/activities/period";
-import { ApiClientError } from "@/lib/api-client";
+import { cn } from "@/lib/utils";
 import type { ActivitySummary } from "@/types/activities";
 
 export interface ActivitySummaryPanelProps {
@@ -17,6 +16,8 @@ export interface ActivitySummaryPanelProps {
   isError: boolean;
   error: Error | null;
   periodError?: string;
+  activeDomain?: string;
+  hasActiveListFilters?: boolean;
   onRetry: () => void;
   onSelectDomain?: (domain: string) => void;
 }
@@ -35,6 +36,8 @@ export function ActivitySummaryPanel({
   isError,
   error,
   periodError,
+  activeDomain,
+  hasActiveListFilters = false,
   onRetry,
   onSelectDomain,
 }: ActivitySummaryPanelProps) {
@@ -42,47 +45,24 @@ export function ActivitySummaryPanel({
     <WorkspacePanel
       title="Activity Summary"
       subtitle="Observed browser foreground duration and breakdowns"
+      badge={hasActiveListFilters ? "Full period totals" : undefined}
       icon={<Clock className="h-3.5 w-3.5" />}
     >
       {periodError ? (
-        <div
-          role="alert"
-          className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-        >
-          {periodError}
-        </div>
+        <p className="py-4 text-xs text-muted-foreground">
+          Adjust the period dates above to load the activity summary.
+        </p>
       ) : isLoading ? (
         <div className="flex items-center gap-2 py-6 text-xs text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" />
           <span>Loading activity summary...</span>
         </div>
       ) : isError ? (
-        <div
-          role="alert"
-          className="flex flex-col items-start gap-2.5 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
-        >
-          <div className="flex items-start gap-2">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <div>
-              <p className="font-medium">Unable to load activity summary</p>
-              <p className="mt-0.5 text-[11px]">
-                {error?.message ?? "Request failed."}
-              </p>
-              {error instanceof ApiClientError && error.details?.length ? (
-                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px]">
-                  {error.details.map((detail, index) => (
-                    <li key={`${detail.field}-${index}`}>
-                      {detail.field}: {detail.issue}
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-            </div>
-          </div>
-          <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-            Retry
-          </Button>
-        </div>
+        <ErrorAlert
+          title="Unable to load activity summary"
+          error={error}
+          onRetry={onRetry}
+        />
       ) : summary ? (
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -130,11 +110,17 @@ export function ActivitySummaryPanel({
               Observed browser activity only. Duration does not prove attention
               or learning. Events are filtered by start time without clipping
               across period boundaries.
+              {hasActiveListFilters
+                ? " Summary totals reflect the entire selected period across all categories and domains."
+                : ""}
             </span>
           </div>
 
           <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
-            <section aria-label="Category breakdown" className="rounded-md border bg-background p-3">
+            <section
+              aria-label="Category breakdown"
+              className="rounded-md border bg-background p-3"
+            >
               <div className="mb-2.5 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold">
                   <Layers className="h-3.5 w-3.5 text-muted-foreground" />
@@ -186,7 +172,10 @@ export function ActivitySummaryPanel({
               </ul>
             </section>
 
-            <section aria-label="Domain breakdown" className="rounded-md border bg-background p-3">
+            <section
+              aria-label="Domain breakdown"
+              className="rounded-md border bg-background p-3"
+            >
               <div className="mb-2.5 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold">
                   <Globe className="h-3.5 w-3.5 text-muted-foreground" />
@@ -205,32 +194,49 @@ export function ActivitySummaryPanel({
                 </p>
               ) : (
                 <ul className="divide-y">
-                  {summary.by_domain.map((item) => (
-                    <li
-                      key={item.domain}
-                      className="flex items-center justify-between gap-2 py-1.5 text-xs"
-                    >
-                      {onSelectDomain ? (
-                        <button
-                          type="button"
-                          onClick={() => onSelectDomain(item.domain)}
-                          className="truncate font-mono text-[11px] font-medium text-foreground underline-offset-2 hover:underline"
-                          title={`Filter activity list by ${item.domain}`}
-                        >
-                          {item.domain}
-                        </button>
-                      ) : (
-                        <span className="truncate font-mono text-[11px] font-medium">
-                          {item.domain}
+                  {summary.by_domain.map((item) => {
+                    const isActiveDomain = activeDomain === item.domain;
+
+                    return (
+                      <li
+                        key={item.domain}
+                        className={cn(
+                          "flex items-center justify-between gap-2 rounded-sm px-1 py-1.5 text-xs",
+                          isActiveDomain && "bg-accent/60",
+                        )}
+                      >
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          {onSelectDomain ? (
+                            <button
+                              type="button"
+                              aria-pressed={isActiveDomain}
+                              onClick={() => onSelectDomain(item.domain)}
+                              className="truncate rounded-sm font-mono text-[11px] font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              title={
+                                isActiveDomain
+                                  ? `Clear domain filter (${item.domain})`
+                                  : `Filter activity list by ${item.domain}`
+                              }
+                            >
+                              {item.domain}
+                            </button>
+                          ) : (
+                            <span className="truncate font-mono text-[11px] font-medium">
+                              {item.domain}
+                            </span>
+                          )}
+                          {isActiveDomain ? (
+                            <Badge variant="secondary">Filtered</Badge>
+                          ) : null}
+                        </div>
+                        <span className="shrink-0 text-[11px] text-muted-foreground">
+                          {formatObservedDuration(item.duration_seconds)} ·{" "}
+                          {item.event_count}{" "}
+                          {item.event_count === 1 ? "event" : "events"}
                         </span>
-                      )}
-                      <span className="shrink-0 text-[11px] text-muted-foreground">
-                        {formatObservedDuration(item.duration_seconds)} ·{" "}
-                        {item.event_count}{" "}
-                        {item.event_count === 1 ? "event" : "events"}
-                      </span>
-                    </li>
-                  ))}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </section>

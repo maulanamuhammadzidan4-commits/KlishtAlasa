@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Plus, Target } from "lucide-react";
 
 import {
@@ -18,6 +18,7 @@ import {
 } from "@/features/goals";
 import { DEFAULT_GOALS_LIMIT } from "@/features/goals/api";
 import { useDocumentTitle } from "@/hooks/use-document-title";
+import { clampPageOffset } from "@/lib/pagination";
 import type {
   CreateGoalInput,
   Goal,
@@ -37,19 +38,24 @@ export function GoalsPage() {
 
   const [categoryFilter, setCategoryFilter] = useState<GoalCategory | "">("");
   const [statusFilter, setStatusFilter] = useState<GoalStatus | "">("");
+  const [limit, setLimit] = useState(DEFAULT_GOALS_LIMIT);
   const [offset, setOffset] = useState(0);
   const [panelState, setPanelState] = useState<RightPanelState>({
     mode: "idle",
   });
+  const [statusFeedback, setStatusFeedback] = useState<{
+    goalId: string;
+    message: string;
+  } | null>(null);
 
   const queryParams = useMemo(
     () => ({
-      limit: DEFAULT_GOALS_LIMIT,
+      limit,
       offset,
       ...(categoryFilter ? { category: categoryFilter } : {}),
       ...(statusFilter ? { status: statusFilter } : {}),
     }),
-    [categoryFilter, offset, statusFilter],
+    [categoryFilter, limit, offset, statusFilter],
   );
 
   const goalsQuery = useGoalsQuery(queryParams);
@@ -61,7 +67,23 @@ export function GoalsPage() {
     () => goalsQuery.data?.data ?? [],
     [goalsQuery.data?.data],
   );
-  const total = goalsQuery.data?.meta.total ?? 0;
+  const listMeta = goalsQuery.data?.meta;
+  const total = listMeta?.total ?? 0;
+
+  const clampedOffset = useMemo(() => {
+    if (!listMeta || listMeta.offset !== offset || listMeta.limit !== limit) {
+      return offset;
+    }
+    return clampPageOffset(offset, limit, listMeta.total);
+  }, [limit, listMeta, offset]);
+
+  const isCorrectingOffset = clampedOffset !== offset;
+
+  useEffect(() => {
+    if (isCorrectingOffset) {
+      setOffset(clampedOffset);
+    }
+  }, [clampedOffset, isCorrectingOffset]);
 
   const goalsById = useMemo(
     () => new Map(goals.map((goal) => [goal.id, goal])),
@@ -78,33 +100,62 @@ export function GoalsPage() {
   function openCreateMode() {
     createGoalMutation.reset();
     updateGoalMutation.reset();
+    setStatusFeedback(null);
     setPanelState({ mode: "create" });
   }
 
   function openDetailMode(goal: Goal) {
     archiveGoalMutation.reset();
+    setStatusFeedback(null);
     setPanelState({ mode: "detail", goalId: goal.id });
   }
 
   function openEditMode(goal: Goal) {
     createGoalMutation.reset();
     updateGoalMutation.reset();
+    setStatusFeedback(null);
     setPanelState({ mode: "edit", goal });
   }
 
   async function handleCreate(payload: CreateGoalInput) {
-    const response = await createGoalMutation.mutateAsync(payload);
-    setPanelState({ mode: "detail", goalId: response.data.id });
+    try {
+      const response = await createGoalMutation.mutateAsync(payload);
+      setStatusFeedback({
+        goalId: response.data.id,
+        message: "Goal created.",
+      });
+      setPanelState({ mode: "detail", goalId: response.data.id });
+    } catch {
+      // Error state is exposed via createGoalMutation.error and shown in GoalForm.
+    }
   }
 
   async function handleUpdate(goalId: string, payload: UpdateGoalInput) {
-    const response = await updateGoalMutation.mutateAsync({ goalId, payload });
-    setPanelState({ mode: "detail", goalId: response.data.id });
+    try {
+      const response = await updateGoalMutation.mutateAsync({ goalId, payload });
+      setStatusFeedback({
+        goalId: response.data.id,
+        message: "Goal updated.",
+      });
+      setPanelState({ mode: "detail", goalId: response.data.id });
+    } catch {
+      // Error state is exposed via updateGoalMutation.error and shown in GoalForm.
+    }
   }
 
-  async function handleArchive(goalId: string) {
-    const response = await archiveGoalMutation.mutateAsync(goalId);
-    setPanelState({ mode: "detail", goalId: response.data.id });
+  async function handleArchive(goalId: string): Promise<boolean> {
+    try {
+      const response = await archiveGoalMutation.mutateAsync(goalId);
+      setStatusFeedback({
+        goalId: response.data.id,
+        message: "Goal archived.",
+      });
+      setPanelState({ mode: "detail", goalId: response.data.id });
+      return true;
+    } catch {
+      // Error state is exposed via archiveGoalMutation.error and shown in GoalDetailPanel.
+      return false;
+    }
   }
 
   const rightPanelTitle =
@@ -148,12 +199,12 @@ export function GoalsPage() {
                 goals={goals}
                 goalsById={goalsById}
                 total={total}
-                limit={DEFAULT_GOALS_LIMIT}
+                limit={limit}
                 offset={offset}
                 selectedGoalId={selectedGoalId}
                 categoryFilter={categoryFilter}
                 statusFilter={statusFilter}
-                isLoading={goalsQuery.isLoading}
+                isLoading={goalsQuery.isLoading || isCorrectingOffset}
                 isFetching={goalsQuery.isFetching}
                 isError={goalsQuery.isError}
                 error={goalsQuery.error}
@@ -163,6 +214,15 @@ export function GoalsPage() {
                 }}
                 onStatusFilterChange={(nextStatus) => {
                   setStatusFilter(nextStatus);
+                  setOffset(0);
+                }}
+                onClearFilters={() => {
+                  setCategoryFilter("");
+                  setStatusFilter("");
+                  setOffset(0);
+                }}
+                onLimitChange={(nextLimit) => {
+                  setLimit(nextLimit);
                   setOffset(0);
                 }}
                 onOffsetChange={setOffset}
@@ -218,6 +278,11 @@ export function GoalsPage() {
                   goalsById={goalsById}
                   isArchiving={archiveGoalMutation.isPending}
                   archiveError={archiveGoalMutation.error}
+                  successMessage={
+                    statusFeedback?.goalId === panelState.goalId
+                      ? statusFeedback.message
+                      : null
+                  }
                   onEdit={openEditMode}
                   onArchive={handleArchive}
                 />

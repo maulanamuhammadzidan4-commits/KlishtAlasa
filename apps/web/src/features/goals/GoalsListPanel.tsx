@@ -1,14 +1,6 @@
-import {
-  AlertCircle,
-  ChevronLeft,
-  ChevronRight,
-  Loader2,
-  Pencil,
-  Plus,
-  RefreshCw,
-  Target,
-} from "lucide-react";
+import { Loader2, Pencil, Plus, RefreshCw, Target } from "lucide-react";
 
+import { ErrorAlert, PaginationControls } from "@/components/layout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
@@ -41,12 +33,16 @@ export interface GoalsListPanelProps {
   error: Error | null;
   onCategoryFilterChange: (category: GoalCategory | "") => void;
   onStatusFilterChange: (status: GoalStatus | "") => void;
+  onClearFilters: () => void;
+  onLimitChange: (nextLimit: number) => void;
   onOffsetChange: (nextOffset: number) => void;
   onSelectGoal: (goal: Goal) => void;
   onEditGoal: (goal: Goal) => void;
   onCreateNew: () => void;
   onRetry: () => void;
 }
+
+const PAGE_LIMIT_OPTIONS = [20, 50, 100] as const;
 
 export function GoalsListPanel({
   goals,
@@ -63,6 +59,8 @@ export function GoalsListPanel({
   error,
   onCategoryFilterChange,
   onStatusFilterChange,
+  onClearFilters,
+  onLimitChange,
   onOffsetChange,
   onSelectGoal,
   onEditGoal,
@@ -70,8 +68,7 @@ export function GoalsListPanel({
   onRetry,
 }: GoalsListPanelProps) {
   const hasFilters = Boolean(categoryFilter || statusFilter);
-  const canPrevious = offset > 0;
-  const canNext = offset + goals.length < total;
+  const isOffsetOutOfBounds = goals.length === 0 && total > 0 && offset >= total;
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
@@ -114,52 +111,53 @@ export function GoalsListPanel({
               type="button"
               variant="ghost"
               size="sm"
-              onClick={() => {
-                onCategoryFilterChange("");
-                onStatusFilterChange("");
-              }}
+              onClick={onClearFilters}
             >
               Clear
             </Button>
           ) : null}
         </div>
 
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={onRetry}
-          disabled={isFetching}
-          aria-label="Refresh goals"
-        >
-          <RefreshCw className={cn(isFetching && "animate-spin")} />
-          Refresh
-        </Button>
+        <div className="flex items-center gap-2">
+          <Select
+            aria-label="Goals per page"
+            value={String(limit)}
+            onChange={(e) => onLimitChange(Number(e.target.value))}
+            className="w-24"
+          >
+            {PAGE_LIMIT_OPTIONS.map((pageSize) => (
+              <option key={pageSize} value={String(pageSize)}>
+                {pageSize} / page
+              </option>
+            ))}
+          </Select>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onRetry}
+            disabled={isFetching}
+            aria-label="Refresh goals"
+          >
+            <RefreshCw className={cn(isFetching && "animate-spin")} />
+            Refresh
+          </Button>
+        </div>
       </div>
 
-      {isLoading ? (
+      {isLoading || isOffsetOutOfBounds ? (
         <div className="flex flex-1 items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" />
           <span>Loading goals...</span>
         </div>
       ) : isError ? (
-        <div
-          role="alert"
-          className="flex flex-col items-start gap-3 rounded-md border border-destructive/40 bg-destructive/10 p-4 text-xs text-destructive"
-        >
-          <div className="flex items-start gap-2">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <div>
-              <p className="font-medium">Unable to load goals</p>
-              <p className="mt-0.5 text-[11px]">
-                {error?.message ?? "Request failed."}
-              </p>
-            </div>
-          </div>
-          <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-            Retry
-          </Button>
-        </div>
+        <ErrorAlert
+          title="Unable to load goals"
+          error={error}
+          onRetry={onRetry}
+          className="p-4"
+        />
       ) : goals.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center rounded-md border border-dashed bg-muted/20 px-4 py-12 text-center">
           <Target className="mb-2 h-6 w-6 text-muted-foreground" />
@@ -171,7 +169,17 @@ export function GoalsListPanel({
               ? "Try adjusting or clearing the category and status filters."
               : "Create your first MEXT Senshu preparation goal to start structuring study targets."}
           </p>
-          {!hasFilters ? (
+          {hasFilters ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-3"
+              onClick={onClearFilters}
+            >
+              Clear filters
+            </Button>
+          ) : (
             <Button
               type="button"
               size="sm"
@@ -181,7 +189,7 @@ export function GoalsListPanel({
               <Plus />
               Create first goal
             </Button>
-          ) : null}
+          )}
         </div>
       ) : (
         <>
@@ -202,8 +210,9 @@ export function GoalsListPanel({
                 >
                   <button
                     type="button"
+                    aria-current={isSelected ? "true" : undefined}
                     onClick={() => onSelectGoal(goal)}
-                    className="min-w-0 flex-1 text-left focus-visible:outline-none"
+                    className="min-w-0 flex-1 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="truncate text-xs font-semibold text-foreground">
@@ -227,9 +236,7 @@ export function GoalsListPanel({
                       </p>
                     ) : null}
                     <div className="mt-1 flex flex-wrap items-center gap-3 text-[10px] text-muted-foreground">
-                      <span>
-                        Target: {goal.target_date ?? "None"}
-                      </span>
+                      <span>Target: {goal.target_date ?? "None"}</span>
                       {parent ? <span>Parent: {parent.title}</span> : null}
                     </div>
                   </button>
@@ -248,33 +255,13 @@ export function GoalsListPanel({
             })}
           </ul>
 
-          <div className="flex items-center justify-between pt-1 text-[11px] text-muted-foreground">
-            <span>
-              Showing {offset + 1}–{offset + goals.length} of {total}
-            </span>
-            <div className="flex items-center gap-1.5">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={!canPrevious}
-                onClick={() => onOffsetChange(Math.max(0, offset - limit))}
-              >
-                <ChevronLeft />
-                Previous
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={!canNext}
-                onClick={() => onOffsetChange(offset + limit)}
-              >
-                Next
-                <ChevronRight />
-              </Button>
-            </div>
-          </div>
+          <PaginationControls
+            offset={offset}
+            limit={limit}
+            itemCount={goals.length}
+            total={total}
+            onOffsetChange={onOffsetChange}
+          />
         </>
       )}
     </div>
