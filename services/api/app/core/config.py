@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import SecretStr, field_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -19,6 +19,7 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        populate_by_name=True,
     )
 
     app_name: str = "KlishtAlasa API"
@@ -45,6 +46,41 @@ class Settings(BaseSettings):
     # client) is accepted if the token is valid; a request with an Origin that is
     # not listed here is always rejected.
     extension_allowed_origins: list[str] = []
+
+    # --- Optional external AI (docs/API.md, "AI Supervisor backend") ---
+    # Master switch. False (default): no external AI request is ever made.
+    ai_enabled: bool = False
+    # Chat role (Groq). Unprefixed GROQ_* names are accepted as documented.
+    groq_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("KLISHTALASA_GROQ_API_KEY", "GROQ_API_KEY")
+    )
+    groq_model: str = Field(
+        default="openai/gpt-oss-120b",
+        validation_alias=AliasChoices("KLISHTALASA_GROQ_MODEL", "GROQ_MODEL"),
+    )
+    # Document role (Gemini). Independent key; never used for chat.
+    gemini_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("KLISHTALASA_GEMINI_API_KEY", "GEMINI_API_KEY")
+    )
+    gemini_model: str = Field(
+        default="gemini-3.8-flash",
+        validation_alias=AliasChoices("KLISHTALASA_GEMINI_MODEL", "GEMINI_MODEL"),
+    )
+    ai_timeout_seconds: float = Field(default=60.0, gt=0, le=300)
+    ai_max_retries: int = Field(default=2, ge=0, le=3)
+
+    # Source documents: stored outside any static/public directory.
+    sources_dir: str = "./data/sources"
+    max_upload_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
+    # A source stuck in "processing" longer than this is treated as interrupted.
+    processing_stale_seconds: int = Field(default=300, gt=0)
+
+    @field_validator("groq_api_key", "gemini_api_key")
+    @classmethod
+    def _blank_key_is_unset(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None or not value.get_secret_value().strip():
+            return None
+        return SecretStr(value.get_secret_value().strip())
 
     @field_validator("extension_token")
     @classmethod

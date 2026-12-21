@@ -33,6 +33,7 @@ _HTTP_CODES = {
 class ApiError(Exception):
     status_code = 500
     code = "INTERNAL_ERROR"
+    headers: dict[str, str] | None = None
 
     def __init__(self, message: str, details: list[dict[str, str]] | None = None) -> None:
         super().__init__(message)
@@ -89,6 +90,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=exc.status_code,
             content=error_body(exc.code, exc.message, exc.details),
+            headers=exc.headers,
         )
 
     @app.exception_handler(RequestValidationError)
