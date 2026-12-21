@@ -224,3 +224,33 @@ def test_source_constraints_and_cascade_enforced(db_path):
             conn.execute("INSERT INTO document_chunks (id, source_id, chunk_index, text, created_at) VALUES ('c3','nope',0,'t',?)", (ts,))
         conn.execute("DELETE FROM source_documents WHERE id='s1'")
         assert conn.execute("SELECT count(*) FROM document_chunks").fetchone()[0] == 0
+
+
+# ---------- AI Supervisor: conversations (ai02) ----------
+
+def test_conversation_constraints_and_cascade_enforced(db_path):
+    assert alembic(db_path, "upgrade", "head").returncode == 0
+    ts = "2026-12-22 09:00:00"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("INSERT INTO conversations (id, created_at, updated_at) VALUES ('c1', ?, ?)", (ts, ts))
+
+        def msg(id, seq=1, role="user", conv="c1", grounding=None):
+            conn.execute(
+                "INSERT INTO conversation_messages (id, conversation_id, seq, role, content, grounding, created_at) "
+                "VALUES (?, ?, ?, ?, 'x', ?, ?)", (id, conv, seq, role, grounding, ts))
+
+        msg("m1")
+        for bad in (dict(id="b1"), dict(id="b2", seq=0), dict(id="b3", seq=2, role="system"),
+                    dict(id="b4", seq=2, conv="missing"), dict(id="b5", seq=2, grounding="web")):
+            with pytest.raises(sqlite3.IntegrityError):
+                msg(**bad)
+        conn.execute("DELETE FROM conversations WHERE id='c1'")
+        assert conn.execute("SELECT count(*) FROM conversation_messages").fetchone()[0] == 0
+
+
+def test_ai02_downgrade_keeps_sources(db_path):
+    assert alembic(db_path, "upgrade", "head").returncode == 0
+    assert alembic(db_path, "downgrade", "ai01").returncode == 0
+    t = tables(db_path)
+    assert "conversations" not in t and "source_documents" in t

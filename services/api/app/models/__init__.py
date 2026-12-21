@@ -6,6 +6,7 @@ from app.models.activity import (
     ActivitySource,
     ClassificationSource,
 )
+from app.models.conversation import Conversation, ConversationMessage
 from app.models.goal import Goal, GoalCategory, GoalStatus
 from app.models.source import DocumentChunk, SourceDocument, SourceStatus
 
@@ -14,6 +15,8 @@ __all__ = [
     "ActivityEvent",
     "ActivitySource",
     "ClassificationSource",
+    "Conversation",
+    "ConversationMessage",
     "DocumentChunk",
     "Goal",
     "GoalCategory",
