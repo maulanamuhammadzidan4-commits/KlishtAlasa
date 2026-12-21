@@ -5,6 +5,30 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>KlishtAlasa</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <script>
+      (function () {
+        var storageKey = "klishtalasa-theme";
+        var preference = "system";
+        try {
+          var saved = window.localStorage.getItem(storageKey);
+          if (saved === "light" || saved === "dark" || saved === "system") {
+            preference = saved;
+          }
+        } catch (e) {}
+        var systemDark = false;
+        try {
+          systemDark =
+            typeof window.matchMedia === "function" &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches;
+        } catch (e) {}
+        var resolved =
+          preference === "system" ? (systemDark ? "dark" : "light") : preference;
+        var root = document.documentElement;
+        root.classList.toggle("dark", resolved === "dark");
+        root.dataset.theme = resolved;
+        root.style.colorScheme = resolved;
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

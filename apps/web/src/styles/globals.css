@@ -1,6 +1,9 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
+  color-scheme: light;
   --background: oklch(0.985 0.002 247.839);
   --foreground: oklch(0.145 0.005 285.823);
   --card: oklch(1 0 0);
@@ -12,37 +15,54 @@
   --secondary: oklch(0.96 0.003 264.542);
   --secondary-foreground: oklch(0.21 0.006 285.885);
   --muted: oklch(0.955 0.003 264.542);
-  --muted-foreground: oklch(0.52 0.012 285.938);
+  --muted-foreground: oklch(0.47 0.012 285.938);
   --accent: oklch(0.948 0.004 264.531);
   --accent-foreground: oklch(0.21 0.006 285.885);
   --destructive: oklch(0.577 0.245 27.325);
   --destructive-foreground: oklch(0.985 0 0);
+  --danger-surface: oklch(0.968 0.02 25);
+  --danger-border: oklch(0.84 0.08 25);
+  --danger-foreground: oklch(0.44 0.19 25);
+  --success-surface: oklch(0.965 0.025 155);
+  --success-border: oklch(0.82 0.08 155);
+  --success-foreground: oklch(0.34 0.11 155);
+  --chart-1: oklch(0.38 0.09 255);
+  --chart-track: oklch(0.93 0.005 264.542);
   --border: oklch(0.905 0.006 264.531);
-  --input: oklch(0.905 0.006 264.531);
-  --ring: oklch(0.552 0.016 285.938);
+  --input: oklch(0.89 0.006 264.531);
+  --ring: oklch(0.45 0.02 260);
   --radius: 0.5rem;
 }
 
 .dark {
-  --background: oklch(0.145 0.005 285.823);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.19 0.006 285.885);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.19 0.006 285.885);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.92 0.004 286.32);
-  --primary-foreground: oklch(0.21 0.006 285.885);
-  --secondary: oklch(0.25 0.006 286.033);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.25 0.006 286.033);
-  --muted-foreground: oklch(0.705 0.015 286.067);
-  --accent: oklch(0.26 0.007 286.033);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.65 0.2 25);
+  color-scheme: dark;
+  --background: oklch(0.145 0.006 270);
+  --foreground: oklch(0.965 0.004 270);
+  --card: oklch(0.185 0.007 270);
+  --card-foreground: oklch(0.965 0.004 270);
+  --popover: oklch(0.205 0.008 270);
+  --popover-foreground: oklch(0.965 0.004 270);
+  --primary: oklch(0.93 0.006 270);
+  --primary-foreground: oklch(0.16 0.006 270);
+  --secondary: oklch(0.245 0.008 270);
+  --secondary-foreground: oklch(0.94 0.004 270);
+  --muted: oklch(0.235 0.007 270);
+  --muted-foreground: oklch(0.73 0.012 270);
+  --accent: oklch(0.27 0.01 270);
+  --accent-foreground: oklch(0.97 0.004 270);
+  --destructive: oklch(0.56 0.21 25);
   --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(0.29 0.008 286.033);
-  --input: oklch(0.29 0.008 286.033);
-  --ring: oklch(0.552 0.016 285.938);
+  --danger-surface: oklch(0.235 0.05 25);
+  --danger-border: oklch(0.42 0.11 25);
+  --danger-foreground: oklch(0.85 0.11 25);
+  --success-surface: oklch(0.23 0.045 155);
+  --success-border: oklch(0.4 0.08 155);
+  --success-foreground: oklch(0.84 0.11 155);
+  --chart-1: oklch(0.72 0.12 250);
+  --chart-track: oklch(0.265 0.008 270);
+  --border: oklch(0.305 0.009 270);
+  --input: oklch(0.33 0.01 270);
+  --ring: oklch(0.72 0.04 260);
 }
 
 @theme inline {
@@ -62,6 +82,14 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+  --color-danger-surface: var(--danger-surface);
+  --color-danger-border: var(--danger-border);
+  --color-danger-foreground: var(--danger-foreground);
+  --color-success-surface: var(--success-surface);
+  --color-success-border: var(--success-border);
+  --color-success-foreground: var(--success-foreground);
+  --color-chart-1: var(--chart-1);
+  --color-chart-track: var(--chart-track);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -73,6 +101,26 @@
 @layer base {
   * {
     @apply border-border;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--border);
+    border-radius: 9999px;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--muted-foreground);
   }
 
   html,
@@ -92,5 +140,16 @@
       "Segoe UI",
       sans-serif;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      scroll-behavior: auto !important;
+    }
   }
 }

@@ -49,17 +49,17 @@ Never commit `.env` or `.env.local` or secrets.
 apps/web/
 ├── public/                 Static assets (favicon)
 ├── src/
-│   ├── app/                App providers and router configuration
+│   ├── app/                App providers, theme provider, and router configuration
 │   ├── components/
-│   │   ├── layout/         AppShell, PageHeader, WorkspacePanel, EmptyPanelState, ErrorAlert, PaginationControls
+│   │   ├── layout/         AppShell, PageHeader, WorkspacePanel, EmptyPanelState, ErrorAlert, PaginationControls, ThemeSelector
 │   │   └── ui/             shadcn/ui-compatible primitives (Badge, Button, Card, Input, Label, Select, Separator, Textarea)
 │   ├── features/
 │   │   ├── activities/     Activity Monitor summary, event list, detail & manual classification
 │   │   ├── dashboard/      Placeholder panels for Today Activities, Reminders, To-do List, Detail
 │   │   ├── goals/          Goal Management list, detail, form, validation, and queries
 │   │   └── schedule/       Placeholder panels for Templates, Schedule Timeline, Summary
-│   ├── hooks/              Reusable React hooks
-│   ├── lib/                env config, apiRequest client, QueryClient, pagination, cn() utility
+│   ├── hooks/              Reusable React hooks (useDocumentTitle, useTheme)
+│   ├── lib/                env config, apiRequest client, QueryClient, pagination, theme helpers, cn() utility
 │   ├── pages/              Route-level pages (DashboardPage, GoalsPage, ActivitiesPage, SchedulePage, NotFoundPage)
 │   ├── styles/             Tailwind CSS v4 + shadcn/ui CSS variables (globals.css)
 │   ├── test/               Vitest setup

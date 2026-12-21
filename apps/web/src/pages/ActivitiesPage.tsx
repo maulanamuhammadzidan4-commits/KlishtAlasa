@@ -217,7 +217,7 @@ export function ActivitiesPage() {
           {utcPeriod.error ? (
             <div
               role="alert"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-danger-border bg-danger-surface px-3 py-2 text-xs text-danger-foreground"
             >
               <span className="flex items-center gap-1.5">
                 <AlertCircle className="h-3.5 w-3.5 shrink-0" />

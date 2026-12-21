@@ -187,7 +187,7 @@ export function GoalsPage() {
       />
 
       <div className="min-h-0 flex-1 overflow-auto p-3.5">
-        <div className="grid h-full min-h-0 grid-cols-1 gap-3.5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_400px]">
+        <div className="grid min-h-0 grid-cols-1 gap-3.5 lg:h-full lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_400px]">
           <section aria-label="Goals list" className="min-h-0">
             <WorkspacePanel
               title="Goal List"

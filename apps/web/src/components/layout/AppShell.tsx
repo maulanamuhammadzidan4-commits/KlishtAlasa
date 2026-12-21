@@ -4,6 +4,7 @@ import { Activity, CalendarDays, LayoutDashboard, Target } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
+import { ThemeSelector } from "@/components/layout/ThemeSelector";
 import { env } from "@/lib/env";
 import { cn } from "@/lib/utils";
 
@@ -81,19 +82,22 @@ export function AppShell({ children }: AppShellProps) {
           ))}
         </nav>
 
-        <div className="hidden border-t px-3 py-2.5 md:block">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-muted-foreground">
-              Local Workspace
-            </span>
-            <Badge variant="muted">v0.1.0</Badge>
+        <div className="border-t px-3 py-2 md:py-2.5">
+          <ThemeSelector />
+          <div className="mt-2.5 hidden border-t pt-2.5 md:block">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-muted-foreground">
+                Local Workspace
+              </span>
+              <Badge variant="muted">v0.1.0</Badge>
+            </div>
+            <p
+              className="mt-1 truncate font-mono text-[10px] text-muted-foreground"
+              title={env.apiBaseUrl}
+            >
+              API: {env.apiBaseUrl}
+            </p>
           </div>
-          <p
-            className="mt-1 truncate font-mono text-[10px] text-muted-foreground"
-            title={env.apiBaseUrl}
-          >
-            API: {env.apiBaseUrl}
-          </p>
         </div>
       </aside>
 

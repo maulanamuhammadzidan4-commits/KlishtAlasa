@@ -6,4 +6,5 @@ export {
   PaginationControls,
   type PaginationControlsProps,
 } from "./PaginationControls";
+export { ThemeSelector, type ThemeSelectorProps } from "./ThemeSelector";
 export { WorkspacePanel, type WorkspacePanelProps } from "./WorkspacePanel";

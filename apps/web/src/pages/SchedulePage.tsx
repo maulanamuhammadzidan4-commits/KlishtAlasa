@@ -34,7 +34,7 @@ export function SchedulePage() {
       />
 
       <div className="min-h-0 flex-1 overflow-auto p-3.5">
-        <div className="grid h-full min-h-0 grid-cols-1 gap-3.5 lg:grid-cols-[240px_minmax(0,1fr)_280px] xl:grid-cols-[260px_minmax(0,1fr)_300px]">
+        <div className="grid min-h-0 grid-cols-1 gap-3.5 lg:h-full lg:grid-cols-[240px_minmax(0,1fr)_280px] xl:grid-cols-[260px_minmax(0,1fr)_300px]">
           <section aria-label="Schedule templates" className="min-h-0">
             <ScheduleTemplatesPanel />
           </section>

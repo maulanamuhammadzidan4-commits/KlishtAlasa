@@ -33,7 +33,7 @@ export function ErrorAlert({
     <div
       role="alert"
       className={cn(
-        "flex flex-col items-start gap-2.5 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive",
+        "flex flex-col items-start gap-2.5 rounded-md border border-danger-border bg-danger-surface p-3 text-xs text-danger-foreground",
         className,
       )}
     >
