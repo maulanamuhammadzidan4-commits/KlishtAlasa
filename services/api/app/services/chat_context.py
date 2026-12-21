@@ -57,6 +57,7 @@ def build_context(
     include_goals: bool,
     activity_days: int | None,
     activity_domain_limit: int,
+    query_with_goal_titles: bool = False,
 ) -> ContextBundle:
     goals: list[dict] | None = None
     goal_ids: list[str] = []
@@ -65,6 +66,9 @@ def build_context(
     activity = None
     if activity_days is not None:
         activity = ai_context.activity_context(db, days=activity_days, domain_limit=activity_domain_limit)
+    if query_with_goal_titles and goals:
+        # Vague requests ("recommend something") still find excerpts on the user's goals.
+        query = query + " " + " ".join(g["title"] for g in goals)
     hits = retrieval.search(db, query, source_ids) if source_ids else []
     labels = {f"S{i}": hit for i, hit in enumerate(hits, start=1)}
     text = render_context(

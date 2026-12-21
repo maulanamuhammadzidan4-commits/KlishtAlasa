@@ -8,6 +8,7 @@ from app.models.activity import (
 )
 from app.models.conversation import Conversation, ConversationMessage
 from app.models.goal import Goal, GoalCategory, GoalStatus
+from app.models.recommendation import Recommendation, RecommendationKind, RecommendationStatus
 from app.models.source import DocumentChunk, SourceDocument, SourceStatus
 
 __all__ = [
@@ -21,6 +22,9 @@ __all__ = [
     "Goal",
     "GoalCategory",
     "GoalStatus",
+    "Recommendation",
+    "RecommendationKind",
+    "RecommendationStatus",
     "SourceDocument",
     "SourceStatus",
 ]

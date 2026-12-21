@@ -254,3 +254,34 @@ def test_ai02_downgrade_keeps_sources(db_path):
     assert alembic(db_path, "downgrade", "ai01").returncode == 0
     t = tables(db_path)
     assert "conversations" not in t and "source_documents" in t
+
+
+# ---------- AI Supervisor: recommendations (ai03) ----------
+
+def test_recommendation_constraints_and_set_null(db_path):
+    assert alembic(db_path, "upgrade", "head").returncode == 0
+    ts = "2026-12-22 09:00:00"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("INSERT INTO conversations (id, created_at, updated_at) VALUES ('c1', ?, ?)", (ts, ts))
+
+        def rec(id, kind="study", status="pending", title="t", conv="c1"):
+            conn.execute(
+                "INSERT INTO recommendations (id, kind, title, rationale, status, conversation_id, created_at, updated_at) "
+                "VALUES (?, ?, ?, 'r', ?, ?, ?, ?)", (id, kind, title, status, conv, ts, ts))
+
+        rec("r1")
+        for status in ("accepted", "edited", "rejected", "expired", "completed"):
+            rec(f"ok-{status}", status=status)
+        for bad in (dict(id="b1", status="dismissed"), dict(id="b2", kind="chat"), dict(id="b3", title=""),
+                    dict(id="b4", conv="missing")):
+            with pytest.raises(sqlite3.IntegrityError):
+                rec(**bad)
+        conn.execute("DELETE FROM conversations WHERE id='c1'")
+        assert conn.execute("SELECT conversation_id FROM recommendations WHERE id='r1'").fetchone()[0] is None
+
+
+def test_ai03_downgrade_chain(db_path):
+    assert alembic(db_path, "upgrade", "head").returncode == 0
+    assert alembic(db_path, "downgrade", "ai02").returncode == 0
+    assert "recommendations" not in tables(db_path) and "conversations" in tables(db_path)
