@@ -7,13 +7,17 @@ from app.models.activity import (
     ClassificationSource,
 )
 from app.models.goal import Goal, GoalCategory, GoalStatus
+from app.models.source import DocumentChunk, SourceDocument, SourceStatus
 
 __all__ = [
     "ActivityCategory",
     "ActivityEvent",
     "ActivitySource",
     "ClassificationSource",
+    "DocumentChunk",
     "Goal",
     "GoalCategory",
     "GoalStatus",
+    "SourceDocument",
+    "SourceStatus",
 ]

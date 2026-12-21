@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
 from app.core.config import Settings, get_settings
-from app.db.session import Base, create_db_engine, get_db
+from app.db.session import Base, create_db_engine, get_db, get_session_factory
 from app.main import app
 
 
@@ -19,6 +19,8 @@ def client(tmp_path):
             yield session
 
     app.dependency_overrides[get_db] = override_get_db
+    # Background tasks (source processing) must use the same isolated database.
+    app.dependency_overrides[get_session_factory] = lambda: testing_session
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
@@ -51,3 +53,22 @@ def ext_client(client):
 @pytest.fixture
 def auth():
     return {"Authorization": f"Bearer {EXTENSION_TOKEN}"}
+
+
+@pytest.fixture
+def ai(client, tmp_path):
+    """AI enabled with scripted fake providers. No network, no real keys."""
+    from app.ai.factory import get_provider_factory
+    from tests.ai_fakes import FakeProviders
+
+    settings = Settings(
+        ai_enabled=True,
+        groq_api_key="test-groq",
+        gemini_api_key="test-gemini",
+        sources_dir=str(tmp_path / "sources"),
+        _env_file=None,
+    )
+    fakes = FakeProviders(settings)
+    app.dependency_overrides[get_settings] = lambda: settings
+    app.dependency_overrides[get_provider_factory] = lambda: fakes
+    return fakes

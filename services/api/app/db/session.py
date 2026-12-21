@@ -66,3 +66,12 @@ def get_db() -> Iterator[Session]:
     """FastAPI dependency yielding a request-scoped session."""
     with SessionLocal() as session:
         yield session
+
+
+def get_session_factory() -> "sessionmaker[Session]":
+    """FastAPI dependency returning the session factory (for background tasks).
+
+    Tests override this together with ``get_db`` so background work uses the
+    isolated test database.
+    """
+    return SessionLocal

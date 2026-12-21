@@ -23,6 +23,17 @@ def alembic(db_path: Path, *args: str) -> subprocess.CompletedProcess:
     )
 
 
+def current_head() -> str:
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    cfg = Config(str(API_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(API_ROOT / "alembic"))
+    heads = ScriptDirectory.from_config(cfg).get_heads()
+    assert len(heads) == 1, heads
+    return heads[0]
+
+
 def tables(db_path: Path) -> set[str]:
     with sqlite3.connect(db_path) as conn:
         rows = conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
@@ -43,7 +54,7 @@ def test_upgrade_from_empty_database(db_path):
     with sqlite3.connect(db_path) as conn:
         version = conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
         cols = {r[1] for r in conn.execute("PRAGMA table_info(goals)")}
-    assert version == "0002"  # current head
+    assert version == current_head()
     assert cols == {
         "id", "title", "description", "category", "parent_goal_id",
         "priority", "status", "target_date", "created_at", "updated_at",
@@ -159,3 +170,57 @@ def test_downgrade_to_0001_removes_only_activity_events(db_path):
     assert alembic(db_path, "downgrade", "0001").returncode == 0
     assert "activity_events" not in tables(db_path)
     assert "goals" in tables(db_path)
+
+
+# ---------- AI Supervisor: source documents (ai01) ----------
+
+def test_ai01_upgrade_preserves_existing_data_and_creates_fts(db_path):
+    assert alembic(db_path, "upgrade", "0002").returncode == 0
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO goals (id, title, category, priority, status, created_at, updated_at) "
+            "VALUES ('g1', 't', 'english', 2, 'active', '2026-01-01 00:00:00', '2026-01-01 00:00:00')"
+        )
+    assert "source_documents" not in tables(db_path)
+    result = alembic(db_path, "upgrade", "ai01")
+    assert result.returncode == 0, result.stderr
+    assert {"source_documents", "document_chunks", "document_chunks_fts"} <= tables(db_path)
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("SELECT count(*) FROM goals").fetchone()[0] == 1
+        conn.execute("INSERT INTO document_chunks_fts (text, chunk_id, source_id) VALUES ('alpha beta', 'c', 's')")
+        assert conn.execute("SELECT chunk_id FROM document_chunks_fts WHERE document_chunks_fts MATCH 'beta'").fetchone()[0] == "c"
+
+
+def test_ai01_downgrade_removes_only_ai_tables(db_path):
+    assert alembic(db_path, "upgrade", "head").returncode == 0
+    assert alembic(db_path, "downgrade", "0002").returncode == 0
+    t = tables(db_path)
+    assert not {"source_documents", "document_chunks", "document_chunks_fts"} & t
+    assert {"goals", "activity_events"} <= t
+
+
+def test_source_constraints_and_cascade_enforced(db_path):
+    assert alembic(db_path, "upgrade", "head").returncode == 0
+    ts = "2026-12-22 09:00:00"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+        def insert(**kw):
+            row = dict(id="s1", title="t", original_filename="f.pdf", media_type="application/pdf",
+                       size_bytes=1, content_sha256="h1", storage_name="x.bin", status="pending",
+                       processing_attempts=0, chunk_count=0, created_at=ts, updated_at=ts)
+            row.update(kw)
+            conn.execute(f"INSERT INTO source_documents ({', '.join(row)}) VALUES ({', '.join('?' for _ in row)})", list(row.values()))
+
+        insert()
+        for bad in (dict(id="b1", content_sha256="h2", status="done"), dict(id="b2", content_sha256="h1"),
+                    dict(id="b3", content_sha256="h3", title=""), dict(id="b4", content_sha256="h4", size_bytes=-1)):
+            with pytest.raises(sqlite3.IntegrityError):
+                insert(**bad)
+        conn.execute("INSERT INTO document_chunks (id, source_id, chunk_index, text, created_at) VALUES ('c1','s1',0,'t',?)", (ts,))
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO document_chunks (id, source_id, chunk_index, text, created_at) VALUES ('c2','s1',0,'t',?)", (ts,))
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO document_chunks (id, source_id, chunk_index, text, created_at) VALUES ('c3','nope',0,'t',?)", (ts,))
+        conn.execute("DELETE FROM source_documents WHERE id='s1'")
+        assert conn.execute("SELECT count(*) FROM document_chunks").fetchone()[0] == 0
