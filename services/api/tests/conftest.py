@@ -49,5 +49,14 @@ def ext_client(client):
 
 
 @pytest.fixture
+def unconfigured_ext_client(client):
+    """Client with extension ingestion explicitly disabled."""
+    settings = Settings(extension_token=None, _env_file=None)
+    app.dependency_overrides[get_settings] = lambda: settings
+    client.base_url = "http://127.0.0.1:8000"
+    return client
+
+
+@pytest.fixture
 def auth():
     return {"Authorization": f"Bearer {EXTENSION_TOKEN}"}

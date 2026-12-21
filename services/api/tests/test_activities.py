@@ -60,10 +60,9 @@ def test_valid_token_is_accepted(ext_client, auth):
     assert r.status_code == 200
 
 
-def test_unconfigured_token_disables_ingestion(client, auth):
+def test_unconfigured_token_disables_ingestion(unconfigured_ext_client, auth):
     # Default settings: no token configured -> deny, never open.
-    client.base_url = "http://127.0.0.1:8000"
-    r = client.post(INGEST, json={"events": [ev()]}, headers=auth)
+    r = unconfigured_ext_client.post(INGEST, json={"events": [ev()]}, headers=auth)
     assert r.status_code == 503
     assert r.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
 
