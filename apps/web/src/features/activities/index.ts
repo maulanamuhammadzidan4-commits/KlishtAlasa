@@ -20,5 +20,6 @@ export {
   activityKeys,
   useActivitiesQuery,
   useActivitySummaryQuery,
+  useRemoveDomainOverrideMutation,
   useUpdateActivityClassificationMutation,
 } from "./queries";

@@ -31,6 +31,11 @@ export interface ActivityDetailPanelProps {
     activityId: string,
     category: ActivityCategory,
   ) => Promise<void>;
+  isResetting: boolean;
+  resetError: Error | null;
+  lastReset: { domain: string; affectedActivities: number } | null;
+  /** Remove the persistent classification of the activity's whole domain. */
+  onResetDomainClassification: (activity: ActivityRecord) => Promise<void>;
 }
 
 export function ActivityDetailPanel({
@@ -39,6 +44,10 @@ export function ActivityDetailPanel({
   updateError,
   lastUpdatedCategory,
   onUpdateClassification,
+  isResetting,
+  resetError,
+  lastReset,
+  onResetDomainClassification,
 }: ActivityDetailPanelProps) {
   const [selectedCategory, setSelectedCategory] = useState<ActivityCategory>(
     activity.category,
@@ -51,11 +60,15 @@ export function ActivityDetailPanel({
     setSelectedCategory(activity.category);
   }
 
+  const isBusy = isUpdating || isResetting;
   const isUnchanged = selectedCategory === activity.category;
+  const hasDomainPreference = activity.classification_source === "override";
+  const hasLegacyEventCorrection = activity.classification_source === "user";
+  const actionError = updateError ?? resetError;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (isUpdating || isUnchanged) {
+    if (isBusy || isUnchanged) {
       return;
     }
     await onUpdateClassification(activity.id, selectedCategory);
@@ -143,7 +156,7 @@ export function ActivityDetailPanel({
       <form onSubmit={handleSubmit} className="space-y-3">
         <div className="space-y-1.5">
           <Label htmlFor="activity-category-select">
-            Correct Category Manually
+            Classify this domain
           </Label>
           <Select
             id="activity-category-select"
@@ -152,7 +165,7 @@ export function ActivityDetailPanel({
             onChange={(e) =>
               setSelectedCategory(e.target.value as ActivityCategory)
             }
-            disabled={isUpdating}
+            disabled={isBusy}
           >
             {ACTIVITY_CATEGORIES.map((category) => (
               <option key={category} value={category}>
@@ -165,21 +178,28 @@ export function ActivityDetailPanel({
         <div className="flex items-start gap-1.5 text-[11px] text-muted-foreground">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>
-            Manual correction updates only this event and sets classification
-            source to User.
+            This sets the category for{" "}
+            <strong className="font-mono text-foreground">
+              {activity.domain}
+            </strong>
+            : every activity from this domain, past and future, uses it until
+            you reset it. Other domains are not affected.
+            {hasLegacyEventCorrection
+              ? " This event carries an older single-event correction; saving replaces it with the domain classification."
+              : ""}
           </span>
         </div>
 
-        {updateError ? (
+        {actionError ? (
           <div
             role="alert"
             className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
           >
-            <p className="font-medium">{updateError.message}</p>
-            {updateError instanceof ApiClientError &&
-            updateError.details?.length ? (
+            <p className="font-medium">{actionError.message}</p>
+            {actionError instanceof ApiClientError &&
+            actionError.details?.length ? (
               <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px]">
-                {updateError.details.map((detail, index) => (
+                {actionError.details.map((detail, index) => (
                   <li key={`${detail.field}-${index}`}>
                     {detail.field}: {detail.issue}
                   </li>
@@ -196,19 +216,44 @@ export function ActivityDetailPanel({
           >
             <CheckCircle2 className="h-4 w-4 shrink-0" />
             <span>
-              Classification saved as{" "}
+              <strong className="font-mono">{activity.domain}</strong> is now
+              classified as{" "}
               <strong>{ACTIVITY_CATEGORY_LABELS[lastUpdatedCategory]}</strong>{" "}
-              (source: User).
+              for all its activities. Classification saved (source: Domain
+              preference).
             </span>
           </div>
         ) : null}
 
-        <div className="flex justify-end">
-          <Button
-            type="submit"
-            size="sm"
-            disabled={isUpdating || isUnchanged}
+        {lastReset ? (
+          <div
+            role="status"
+            className="flex items-center gap-2 rounded-md border border-emerald-600/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-400"
           >
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>
+              Domain classification for{" "}
+              <strong className="font-mono">{lastReset.domain}</strong> was
+              removed. {lastReset.affectedActivities} stored{" "}
+              {lastReset.affectedActivities === 1 ? "activity" : "activities"}{" "}
+              fell back to the rule result or Unclassified.
+            </span>
+          </div>
+        ) : null}
+
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {hasDomainPreference ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={isBusy}
+              onClick={() => void onResetDomainClassification(activity)}
+            >
+              {isResetting ? "Resetting..." : "Reset domain classification"}
+            </Button>
+          ) : null}
+          <Button type="submit" size="sm" disabled={isBusy || isUnchanged}>
             {isUpdating ? "Saving..." : "Save Classification"}
           </Button>
         </div>

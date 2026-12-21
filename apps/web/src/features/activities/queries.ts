@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
+  MAX_ACTIVITIES_LIMIT,
   getActivitySummary,
   listActivities,
+  removeDomainClassificationOverride,
   updateActivityClassification,
 } from "@/features/activities/api";
 import type {
@@ -53,6 +55,41 @@ export function useUpdateActivityClassificationMutation() {
       activityId: string;
       payload: UpdateActivityClassificationInput;
     }) => updateActivityClassification(activityId, payload),
+    onSuccess: () => {
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey: activityKeys.lists() }),
+        queryClient.invalidateQueries({ queryKey: activityKeys.summaries() }),
+      ]);
+    },
+  });
+}
+
+/**
+ * Reset the classification of an activity's whole domain, then re-read the domain so the caller gets the
+ * selected activity's new effective classification. `activity` is null if it is not among the domain's
+ * most recent MAX_ACTIVITIES_LIMIT events (the caller then deselects instead of showing stale data).
+ */
+export function useRemoveDomainOverrideMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({
+      domain,
+      activityId,
+    }: {
+      domain: string;
+      activityId: string;
+    }) => {
+      const removed = await removeDomainClassificationOverride(domain);
+      const refreshed = await listActivities({
+        domain,
+        limit: MAX_ACTIVITIES_LIMIT,
+      });
+      return {
+        removed: removed.data,
+        activity: refreshed.data.find((item) => item.id === activityId) ?? null,
+      };
+    },
     onSuccess: () => {
       return Promise.all([
         queryClient.invalidateQueries({ queryKey: activityKeys.lists() }),

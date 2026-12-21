@@ -17,6 +17,7 @@ import {
   toUtcIsoPeriod,
   useActivitiesQuery,
   useActivitySummaryQuery,
+  useRemoveDomainOverrideMutation,
   useUpdateActivityClassificationMutation,
   type LocalDateRange,
   type PeriodPreset,
@@ -95,6 +96,12 @@ export function ActivitiesPage() {
   const summaryQuery = useActivitySummaryQuery(summaryParams, isPeriodValid);
   const updateClassificationMutation =
     useUpdateActivityClassificationMutation();
+  const removeOverrideMutation = useRemoveDomainOverrideMutation();
+  const [lastReset, setLastReset] = useState<{
+    activityId: string;
+    domain: string;
+    affectedActivities: number;
+  } | null>(null);
 
   const activities = useMemo(
     () => activitiesQuery.data?.data ?? [],
@@ -142,7 +149,9 @@ export function ActivitiesPage() {
 
   function handleSelectActivity(activity: ActivityRecord) {
     updateClassificationMutation.reset();
+    removeOverrideMutation.reset();
     setLastUpdatedBanner(null);
+    setLastReset(null);
     setSelectedActivitySnapshot(activity);
   }
 
@@ -150,6 +159,8 @@ export function ActivitiesPage() {
     activityId: string,
     category: ActivityCategory,
   ) {
+    removeOverrideMutation.reset();
+    setLastReset(null);
     try {
       const response = await updateClassificationMutation.mutateAsync({
         activityId,
@@ -165,12 +176,38 @@ export function ActivitiesPage() {
     }
   }
 
+  async function handleResetDomainClassification(activity: ActivityRecord) {
+    updateClassificationMutation.reset();
+    setLastUpdatedBanner(null);
+    setLastReset(null);
+    try {
+      const { removed, activity: refreshed } =
+        await removeOverrideMutation.mutateAsync({
+          domain: activity.domain,
+          activityId: activity.id,
+        });
+      if (refreshed) {
+        setSelectedActivitySnapshot(refreshed);
+        setLastReset({
+          activityId: refreshed.id,
+          domain: removed.domain,
+          affectedActivities: removed.affected_activities,
+        });
+      } else {
+        // Not among the domain's most recent events any more: do not show stale data.
+        setSelectedActivitySnapshot(null);
+      }
+    } catch {
+      // Error state is exposed via removeOverrideMutation.error and shown in ActivityDetailPanel.
+    }
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader
         title="Activity Monitor"
         badge="Browser-only"
-        description="Observed browser foreground events and manual category correction"
+        description="Observed browser foreground events and persistent per-domain manual classification"
       />
 
       <div className="min-h-0 flex-1 space-y-3.5 overflow-auto p-3.5">
@@ -286,7 +323,7 @@ export function ActivitiesPage() {
           <aside aria-label="Activity detail and classification" className="min-h-0">
             <WorkspacePanel
               title="Event Detail & Classification"
-              subtitle="Inspect metadata and correct category"
+              subtitle="Inspect metadata and classify the domain"
               icon={<Activity className="h-3.5 w-3.5" />}
               className="h-full"
             >
@@ -302,12 +339,23 @@ export function ActivitiesPage() {
                       : null
                   }
                   onUpdateClassification={handleUpdateClassification}
+                  isResetting={removeOverrideMutation.isPending}
+                  resetError={removeOverrideMutation.error}
+                  lastReset={
+                    lastReset?.activityId === selectedActivity.id
+                      ? {
+                          domain: lastReset.domain,
+                          affectedActivities: lastReset.affectedActivities,
+                        }
+                      : null
+                  }
+                  onResetDomainClassification={handleResetDomainClassification}
                 />
               ) : (
                 <EmptyPanelState
                   icon={<Activity className="h-5 w-5" />}
                   title="Select an activity event"
-                  description="Choose any event from the list to inspect its observed timing metadata and manually correct its category."
+                  description="Choose any event from the list to inspect its observed timing metadata and set the category for its domain."
                   className="min-h-[260px]"
                 />
               )}

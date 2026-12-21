@@ -405,7 +405,7 @@ describe("Activity Monitor", () => {
         const updated: ActivityRecord = {
           ...records[1],
           category: body.category,
-          classification_source: "user",
+          classification_source: "override",
         };
         records = [records[0], updated];
         return jsonResponse({ data: updated });
@@ -441,7 +441,7 @@ describe("Activity Monitor", () => {
     // Test mutation error first
     failMutation = true;
     fireEvent.change(
-      within(detailPanel).getByLabelText("Correct Category Manually"),
+      within(detailPanel).getByLabelText("Classify this domain"),
       { target: { value: "learning" } },
     );
     fireEvent.click(
@@ -459,10 +459,10 @@ describe("Activity Monitor", () => {
     );
 
     expect(
-      await within(detailPanel).findByText(/Classification saved as/i),
+      await within(detailPanel).findByText(/for all its activities/i),
     ).toBeInTheDocument();
     expect(
-      within(detailPanel).getByText("Classification source: User"),
+      within(detailPanel).getByText("Classification source: Domain preference"),
     ).toBeInTheDocument();
 
     await waitFor(() => {
@@ -525,7 +525,7 @@ describe("Activity Monitor", () => {
             updatedRecord = {
               ...item,
               category: body.category,
-              classification_source: "user",
+              classification_source: "override",
             };
             return updatedRecord;
           }
@@ -575,7 +575,7 @@ describe("Activity Monitor", () => {
       name: "Activity detail and classification",
     });
     fireEvent.change(
-      within(detailPanel).getByLabelText("Correct Category Manually"),
+      within(detailPanel).getByLabelText("Classify this domain"),
       { target: { value: "learning" } },
     );
     fireEvent.click(
@@ -651,7 +651,7 @@ describe("Activity Monitor", () => {
             updatedRecord = {
               ...item,
               category: body.category,
-              classification_source: "user",
+              classification_source: "override",
             };
             return updatedRecord;
           }
@@ -699,7 +699,7 @@ describe("Activity Monitor", () => {
       name: "Activity detail and classification",
     });
     fireEvent.change(
-      within(detailPanel).getByLabelText("Correct Category Manually"),
+      within(detailPanel).getByLabelText("Classify this domain"),
       { target: { value: "learning" } },
     );
     fireEvent.click(
@@ -715,6 +715,160 @@ describe("Activity Monitor", () => {
     expect(
       within(listSection).getByRole("button", { name: "Previous" }),
     ).toBeEnabled();
+  });
+
+  describe("domain-level classification", () => {
+    const PREFERENCE_ACTIVITY: ActivityRecord = {
+      ...SAMPLE_ACTIVITIES[1],
+      category: "learning",
+      classification_source: "override",
+    };
+
+    function installRoutes(options: {
+      records: () => ActivityRecord[];
+      onDelete?: () => Response | Promise<Response>;
+    }) {
+      const calls: { method: string; url: string }[] = [];
+      fetchMock.mockImplementation(async (input, init) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        calls.push({ method, url });
+        const records = options.records();
+        if (url.includes("/activities/summary?")) {
+          return jsonResponse({ data: buildSummary(records) });
+        }
+        if (url.includes("/api/v1/activities?") && method === "GET") {
+          const domain = new URL(url).searchParams.get("domain");
+          const data = domain
+            ? records.filter((r) => r.domain === domain)
+            : records;
+          return jsonResponse({
+            data,
+            meta: { limit: 50, offset: 0, total: data.length },
+          });
+        }
+        if (
+          url ===
+            `${env.apiBaseUrl}/domain-classification-overrides/${PREFERENCE_ACTIVITY.domain}` &&
+          method === "DELETE" &&
+          options.onDelete
+        ) {
+          return options.onDelete();
+        }
+        return jsonResponse(
+          { error: { code: "NOT_FOUND", message: "Unexpected request" } },
+          404,
+        );
+      });
+      return calls;
+    }
+
+    async function openActivity(domain: RegExp) {
+      renderActivitiesRoute();
+      const listSection = screen.getByRole("region", {
+        name: "Activity event list",
+      });
+      fireEvent.click(
+        await within(listSection).findByRole("button", { name: domain }),
+      );
+      return screen.getByRole("complementary", {
+        name: "Activity detail and classification",
+      });
+    }
+
+    it("tells the user that a manual classification applies to the whole domain, not one event", async () => {
+      installRoutes({ records: () => SAMPLE_ACTIVITIES });
+      const panel = await openActivity(/unknown\.example\.org/i);
+
+      expect(within(panel).getByText("unknown.example.org", { selector: "strong" })).toBeInTheDocument();
+      expect(panel).toHaveTextContent(/every activity from this domain, past and future/i);
+      expect(panel).toHaveTextContent(/other domains are not affected/i);
+      expect(panel).not.toHaveTextContent(/updates only this event/i);
+    });
+
+    it("shows the reset action only for a domain preference", async () => {
+      installRoutes({ records: () => [SAMPLE_ACTIVITIES[0], PREFERENCE_ACTIVITY] });
+      const panel = await openActivity(/unknown\.example\.org/i);
+      expect(within(panel).getByText("Classification source: Domain preference")).toBeInTheDocument();
+      expect(within(panel).getByRole("button", { name: "Reset domain classification" })).toBeInTheDocument();
+
+      const listSection = screen.getByRole("region", { name: "Activity event list" });
+      fireEvent.click(within(listSection).getByRole("button", { name: /docs\.python\.org/i })); // a rule row
+      expect(within(panel).queryByRole("button", { name: "Reset domain classification" })).not.toBeInTheDocument();
+    });
+
+    it("keeps legacy single-event corrections explicit and offers no domain reset for them", async () => {
+      const legacy: ActivityRecord = { ...PREFERENCE_ACTIVITY, classification_source: "user" };
+      installRoutes({ records: () => [SAMPLE_ACTIVITIES[0], legacy] });
+      const panel = await openActivity(/unknown\.example\.org/i);
+      expect(within(panel).getByText("Classification source: Manual (this event)")).toBeInTheDocument();
+      expect(panel).toHaveTextContent(/older single-event correction/i);
+      expect(within(panel).queryByRole("button", { name: "Reset domain classification" })).not.toBeInTheDocument();
+    });
+
+    it("resets the domain: shows progress, calls DELETE, refreshes list and summary, shows the new effective classification", async () => {
+      let records = [SAMPLE_ACTIVITIES[0], PREFERENCE_ACTIVITY];
+      let release: () => void = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const calls = installRoutes({
+        records: () => records,
+        onDelete: async () => {
+          await gate; // hold the response to observe the loading state
+          records = [SAMPLE_ACTIVITIES[0], SAMPLE_ACTIVITIES[1]]; // back to rule/unknown
+          return jsonResponse({ data: { domain: "unknown.example.org", affected_activities: 3 } });
+        },
+      });
+      const panel = await openActivity(/unknown\.example\.org/i);
+      const listBefore = calls.filter((c) => c.url.includes("/api/v1/activities?")).length;
+      const summaryBefore = calls.filter((c) => c.url.includes("/activities/summary?")).length;
+
+      fireEvent.click(within(panel).getByRole("button", { name: "Reset domain classification" }));
+
+      const busy = await within(panel).findByRole("button", { name: "Resetting..." });
+      expect(busy).toBeDisabled();
+      expect(within(panel).getByRole("button", { name: "Save Classification" })).toBeDisabled();
+      expect(within(panel).getByLabelText("Classify this domain")).toBeDisabled();
+
+      release();
+      expect(await within(panel).findByText(/was removed/i)).toBeInTheDocument();
+      expect(panel).toHaveTextContent("3 stored activities fell back to the rule result or Unclassified");
+      expect(within(panel).getByText("Classification source: Unknown")).toBeInTheDocument();
+      expect(within(panel).queryByRole("button", { name: "Reset domain classification" })).not.toBeInTheDocument();
+
+      expect(calls.some((c) => c.method === "DELETE")).toBe(true);
+      await waitFor(() => {
+        expect(calls.filter((c) => c.url.includes("/api/v1/activities?")).length).toBeGreaterThan(listBefore);
+        expect(calls.filter((c) => c.url.includes("/activities/summary?")).length).toBeGreaterThan(summaryBefore);
+      });
+    });
+
+    it("shows an actionable error when the reset fails and keeps the preference visible", async () => {
+      installRoutes({
+        records: () => [SAMPLE_ACTIVITIES[0], PREFERENCE_ACTIVITY],
+        onDelete: () =>
+          jsonResponse({ error: { code: "INTERNAL_ERROR", message: "An unexpected error occurred." } }, 500),
+      });
+      const panel = await openActivity(/unknown\.example\.org/i);
+      fireEvent.click(within(panel).getByRole("button", { name: "Reset domain classification" }));
+
+      expect(await within(panel).findByRole("alert")).toHaveTextContent("An unexpected error occurred.");
+      expect(within(panel).getByText("Classification source: Domain preference")).toBeInTheDocument();
+      expect(within(panel).getByRole("button", { name: "Reset domain classification" })).toBeEnabled();
+    });
+
+    it("sends the domain URL-encoded and treats a missing override (404) as an error, not success", async () => {
+      installRoutes({
+        records: () => [SAMPLE_ACTIVITIES[0], PREFERENCE_ACTIVITY],
+        onDelete: () =>
+          jsonResponse({ error: { code: "NOT_FOUND", message: "No classification override exists for this domain." } }, 404),
+      });
+      const panel = await openActivity(/unknown\.example\.org/i);
+      fireEvent.click(within(panel).getByRole("button", { name: "Reset domain classification" }));
+      expect(await within(panel).findByText("No classification override exists for this domain.")).toBeInTheDocument();
+      expect(panel).not.toHaveTextContent(/was removed/i);
+    });
   });
 
   it("converts local calendar date ranges to UTC ISO-8601 strings", () => {

@@ -11,7 +11,18 @@ export const ACTIVITY_CATEGORIES = [
 
 export type ActivityCategory = (typeof ACTIVITY_CATEGORIES)[number];
 
-export const CLASSIFICATION_SOURCES = ["rule", "user", "unknown"] as const;
+/**
+ * rule      deterministic backend rule
+ * unknown   no rule matched
+ * override  persistent domain-level manual classification (applies to the whole domain)
+ * user      legacy: a manual correction of ONE event made before domain overrides existed
+ */
+export const CLASSIFICATION_SOURCES = [
+  "rule",
+  "user",
+  "unknown",
+  "override",
+] as const;
 
 export type ClassificationSource = (typeof CLASSIFICATION_SOURCES)[number];
 
@@ -76,4 +87,11 @@ export interface ActivitySummary {
 
 export interface UpdateActivityClassificationInput {
   category: ActivityCategory;
+}
+
+/** Response of DELETE /domain-classification-overrides/{domain}. */
+export interface DomainOverrideRemoved {
+  domain: string;
+  /** Stored activities that fell back to the rule result / unclassified. */
+  affected_activities: number;
 }

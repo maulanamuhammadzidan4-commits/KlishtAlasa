@@ -5,6 +5,7 @@ import type {
   ActivityRecord,
   ActivitySummary,
   ActivitySummaryParams,
+  DomainOverrideRemoved,
   UpdateActivityClassificationInput,
 } from "@/types/activities";
 
@@ -72,5 +73,18 @@ export async function updateActivityClassification(
       method: "PATCH",
       body: payload,
     },
+  );
+}
+
+/**
+ * Remove the persistent classification of a whole domain. The domain's stored activities fall back to
+ * the deterministic rule result (or Unclassified); future events do the same.
+ */
+export async function removeDomainClassificationOverride(
+  domain: string,
+): Promise<ApiSuccessResponse<DomainOverrideRemoved>> {
+  return apiRequest<ApiSuccessResponse<DomainOverrideRemoved>>(
+    `/domain-classification-overrides/${encodeURIComponent(domain)}`,
+    { method: "DELETE" },
   );
 }
