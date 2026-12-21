@@ -295,3 +295,17 @@ def test_api_keys_never_in_responses(client, ai):
         [send(client, cid).json(), client.get(API).json(), messages(client, cid), client.get("/api/v1/sources").json()]
     )
     assert "test-groq" not in body and "test-gemini" not in body
+
+
+def test_logs_never_contain_keys_prompts_or_documents(client, ai, caplog):
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    sid = upload_txt(client, "Highly private study notes about zebras.")
+    cid = new_conv(client)["id"]
+    send(client, cid, "my confidential question about zebras", source_ids=[sid])
+    ai.chat_provider.reply = ProviderUnavailableError()
+    send(client, cid, "another confidential message")
+    logged = "\n".join(r.getMessage() for r in caplog.records)
+    for secret in ("test-groq", "test-gemini", "confidential", "private study notes"):
+        assert secret not in logged
