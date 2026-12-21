@@ -176,6 +176,12 @@ Validate goal references and scheduled interval ordering.
   GET                     `/api/v1/activities/summary`                        Aggregated summary
 
   PATCH                   `/api/v1/activities/{activity_id}/classification`   Correct classification
+
+  GET                     `/api/v1/domain-classification-overrides`           List domain overrides
+
+  PUT                     `/api/v1/domain-classification-overrides/{domain}`  Create or update override
+
+  DELETE                  `/api/v1/domain-classification-overrides/{domain}`  Remove override
   ---------------------------------------------------------------------------------------------------
 
 #### Browser activity: implemented behaviour (backend v0.3)
@@ -246,8 +252,8 @@ Idempotency (`event_id` is the idempotency key):
   batch; nothing is stored, the stored event is unchanged. The error `details`
   name the offending index, e.g. `events.0.event_id`.
 - The same `event_id` repeated inside one batch follows the same rules.
-- A user's manual classification correction does not make a later identical
-  retry a conflict, and the retry never overwrites the correction.
+- A user's manual classification (a domain override) does not make a later
+  identical retry a conflict, and the retry never overwrites it.
 - Because batches are atomic, the extension must drop events that are
   permanently invalid (`422`) instead of retrying them forever, or one bad
   event will block the rest of its batch.
@@ -322,14 +328,19 @@ effective study time.
 
 Body `{"category": "learning"}` (one of `learning`, `research`,
 `entertainment`, `communication`, `other`, `unclassified`; no other fields
-allowed). Sets `classification_source` to `user` and returns the updated
-activity as `{"data": {...}}`. Errors: `404` unknown activity, `422`
-invalid category/body/ID. The correction applies to **that one event only**;
-other events of the same domain, past or future, are not changed.
+allowed). **Behaviour change (backend v0.4):** a manual classification is a
+decision about the activity's **domain**. This endpoint creates or updates the
+[domain override](#domain-classification-overrides) for the activity's domain,
+re-classifies the domain's stored activities as described there, and returns
+the addressed activity as `{"data": {...}}` with `classification_source`
+`override` (previously `user`, and previously only that one event changed). The
+request and response shapes are unchanged. Errors: `404` unknown activity,
+`422` invalid category/body/ID.
 
 ##### Classification
 
-Deterministic, domain-based, no AI. A domain matches a rule if it equals a
+Deterministic, domain-based, no AI. **Precedence:** (1) the user's domain
+override, (2) a deterministic rule, (3) `unclassified`. A domain matches a rule if it equals a
 rule domain or is a subdomain of it (longest match wins; `notkhanacademy.org`
 does not match `khanacademy.org`). Match -> category from the rule,
 `classification_source` `rule`. No match -> `unclassified` with source
@@ -337,8 +348,67 @@ does not match `khanacademy.org`). Match -> category from the rule,
 (`DOMAIN_RULES`): a deliberately small list of single-purpose sites. Limits:
 domain-level only (paths are never stored, so multi-purpose sites such as
 video or social platforms are left `unclassified`); `other` is only ever set
-by the user; changing a rule does not reclassify stored events; the user's
-corrections are not turned into rules.
+by the user; changing a rule does not reclassify stored events. A user's
+decision is stored as a domain override, never as a rule.
+
+`classification_source` values: `rule` (deterministic rule), `unknown` (no rule
+matched), `override` (domain override, a manual decision) and `user` (legacy: a
+single-event correction made before domain overrides existed; no new rows get
+it).
+
+##### Domain classification overrides
+
+A user's manual classification of a domain persists and applies to **all**
+activities of that domain, stored and future. Domains are normalized exactly
+like ingested domains (lowercase, trailing dot removed, IDN as punycode); a
+`www.` prefix is **not** removed, so `www.example.com` and `example.com` are
+different domains with separate overrides. Matching is on the exact domain (no
+subdomain inheritance, unlike rules). Categories are the six existing ones;
+`unclassified` is a valid override and beats a rule.
+
+`GET /api/v1/domain-classification-overrides?limit=&offset=` (limit 1--100,
+default 50, ordered by domain):
+
+``` json
+{"data": [{"domain": "netflix.com", "category": "research",
+           "created_at": "2026-12-20T09:00:00Z", "updated_at": "2026-12-20T09:00:00Z"}],
+ "meta": {"limit": 50, "offset": 0, "total": 1}}
+```
+
+`PUT /api/v1/domain-classification-overrides/netflix.com` with
+`{"category": "research"}` -> `201` when created, `200` when updated:
+
+``` json
+{"data": {"domain": "netflix.com", "category": "research",
+          "created_at": "2026-12-20T09:00:00Z", "updated_at": "2026-12-20T09:00:00Z",
+          "affected_activities": 12}}
+```
+
+`DELETE /api/v1/domain-classification-overrides/netflix.com` -> `200`
+`{"data": {"domain": "netflix.com", "affected_activities": 12}}`; `404 NOT_FOUND`
+if the domain has no override.
+
+Errors: `422 VALIDATION_ERROR` for an invalid domain (details field `domain`:
+single-label/IP/invalid characters/too long) or invalid category/unknown body
+field (details field `category` or the field name). A domain containing `/` does
+not match the route (`404`). Nothing is written on error.
+
+**Policy for stored activities (documented behaviour):**
+
+| Action | Rows of that domain that change | Rows left untouched |
+|---|---|---|
+| set/update override (PUT, or PATCH of an activity) | those with source `rule`, `unknown` or `override`: category = override, source `override` | legacy `user` rows; other domains |
+| delete override | those with source `override`: back to the rule result (`rule`) or `unclassified` (`unknown`) | legacy `user` rows; `rule`/`unknown` rows; other domains |
+| PATCH of one activity | the addressed row is always set (a legacy `user` decision on it is replaced by this newer, explicit one), plus the domain rule above | other legacy `user` rows |
+
+New events inherit the override at ingestion: overrides for the whole batch are
+read in one query, and re-checked after the first INSERT has taken SQLite's
+write lock, so an override saved while the extension delivers is never missed.
+`affected_activities` counts rows matched by the policy (PUT) or reverted
+(DELETE). Known limits: legacy `user` rows (pre-existing single-event
+corrections) are preserved but cannot be reset as a group; they become domain
+decisions only when the user acts on them; removing an override recomputes from
+the rules as they are at that time.
 
 ##### Extension authentication
 

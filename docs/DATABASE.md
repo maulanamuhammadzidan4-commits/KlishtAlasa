@@ -65,7 +65,7 @@ Recommended indexes: `(started_at)`, `(domain, started_at)`,
 | `started_at`, `ended_at` | UTCDateTime | stored as naive UTC, returned as aware UTC; CHECK `ended_at > started_at` |
 | `duration_seconds` | Integer | backend-computed, CHECK `>= 0` |
 | `category` | String(20) | `learning`, `research`, `entertainment`, `communication`, `other`, `unclassified` (CHECK) |
-| `classification_source` | String(20) | `rule`, `user`, `unknown` (CHECK) |
+| `classification_source` | String(20) | `rule`, `unknown`, `override` (domain override), legacy `user` (CHECK, widened in migration `0003`) |
 | `created_at` | UTCDateTime | server time |
 
 Indexes: unique `ix_activity_events_event_id`, `ix_activity_events_started_at`,
@@ -76,7 +76,7 @@ Deviations from the logical baseline above: no `context_note` and no
 deletion semantics are unaffected); `ended_at` is NOT NULL (only completed
 intervals are accepted); `classification_confidence` is omitted because the
 deterministic rule classifier has no real confidence value; classification
-source `ai` is not allowed yet (rule/user/unknown only). There is no URL,
+source `ai` is not allowed yet. There is no URL,
 query string, title or content column, by design. Retention and deletion of
 activity data are still undecided (no delete endpoint exists).
 
@@ -201,6 +201,32 @@ retention before implementation. Provide user-controlled export and
 deletion. Deleting a goal must not silently erase historical
 activity/achievement evidence; choose `RESTRICT`, `SET NULL`, or
 archival behavior per relationship.
+
+#### domain_classification_overrides: implemented (migration `0003`)
+
+A user's persistent manual classification of a whole domain. Precedence at
+classification time: override > deterministic rule > `unclassified`.
+
+| Column | Type | Notes |
+|---|---|---|
+| `domain` | String(253) **PK** | normalized bare hostname; the primary key is the uniqueness guarantee |
+| `category` | String(20), NOT NULL | the six activity categories (CHECK, `unclassified` allowed) |
+| `created_at`, `updated_at` | UTCDateTime | server time |
+
+CHECK constraints: `length(domain) BETWEEN 1 AND 253` and `domain = lower(domain)`
+(one row per normalized domain even if a code path forgets to normalize). No
+foreign key to `activity_events`: matching is by `domain` value, and activity rows
+keep a denormalized `category`/`classification_source` that the override service
+keeps consistent (see the policy table in `docs/API.md`).
+
+Migration `0003` creates the table and widens the
+`ck_activity_events_classification_source_valid` CHECK to include `override`.
+SQLite cannot alter a CHECK in place, so Alembic batch mode recreates
+`activity_events` and copies every row (indexes, column order and data are
+preserved; covered by a test that upgrades a database containing rows).
+Downgrade converts `override` rows to `user` (manual decisions are kept, none
+rejected) and drops the table; override records themselves are lost on
+downgrade.
 
 ## 8. Migration sequence
 
