@@ -1,6 +1,8 @@
+import { Link } from "react-router-dom";
 import { Activity, Bell, CheckSquare, PanelRight } from "lucide-react";
 
 import { EmptyPanelState, WorkspacePanel } from "@/components/layout";
+import { Button } from "@/components/ui/button";
 
 /** Placeholder panel for observed Today Activities (browser & study sessions). */
 export function TodayActivitiesPanel() {
@@ -10,6 +12,13 @@ export function TodayActivitiesPanel() {
       subtitle="Observed browser and focus sessions"
       badge="Placeholder"
       icon={<Activity className="h-3.5 w-3.5" />}
+      actions={
+        <Link to="/activities">
+          <Button variant="ghost" size="sm">
+            Open Activity Monitor
+          </Button>
+        </Link>
+      }
     >
       <EmptyPanelState
         icon={<Activity className="h-5 w-5" />}
@@ -48,6 +57,13 @@ export function TodoListPanel() {
       subtitle="Actionable tasks linked to preparation goals"
       badge="Placeholder"
       icon={<CheckSquare className="h-3.5 w-3.5" />}
+      actions={
+        <Link to="/goals">
+          <Button variant="ghost" size="sm">
+            Manage Goals
+          </Button>
+        </Link>
+      }
     >
       <EmptyPanelState
         icon={<CheckSquare className="h-5 w-5" />}

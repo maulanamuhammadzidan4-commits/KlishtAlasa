@@ -1,13 +1,7 @@
 import { useState, type FormEvent } from "react";
-import {
-  Activity,
-  AlertCircle,
-  ChevronLeft,
-  ChevronRight,
-  Loader2,
-  RefreshCw,
-} from "lucide-react";
+import { Activity, Loader2, RefreshCw } from "lucide-react";
 
+import { ErrorAlert, PaginationControls } from "@/components/layout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,7 +16,6 @@ import {
   formatLocalTimestamp,
   formatObservedDuration,
 } from "@/features/activities/period";
-import { ApiClientError } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import {
   ACTIVITY_CATEGORIES,
@@ -84,12 +77,14 @@ export function ActivityListPanel({
   }
 
   const hasFilters = Boolean(categoryFilter || domainFilter);
-  const canPrevious = offset > 0;
-  const canNext = offset + activities.length < total;
+  const isOffsetOutOfBounds =
+    activities.length === 0 && total > 0 && offset >= total;
 
   function handleDomainSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    onDomainFilterApply(domainInput.trim());
+    const trimmed = domainInput.trim();
+    setDomainInput(trimmed);
+    onDomainFilterApply(trimmed);
   }
 
   return (
@@ -121,7 +116,7 @@ export function ActivityListPanel({
               value={domainInput}
               onChange={(e) => setDomainInput(e.target.value)}
               placeholder="Domain (e.g. docs.python.org)"
-              className="w-48"
+              className="w-44 sm:w-48"
             />
             <Button type="submit" variant="outline" size="sm">
               Filter
@@ -172,45 +167,21 @@ export function ActivityListPanel({
       </div>
 
       {periodError ? (
-        <div
-          role="alert"
-          className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-        >
-          {periodError}
-        </div>
-      ) : isLoading ||
-        (activities.length === 0 && total > 0 && offset >= total) ? (
+        <p className="py-6 text-xs text-muted-foreground">
+          Adjust the period dates above to load observed activity events.
+        </p>
+      ) : isLoading || isOffsetOutOfBounds ? (
         <div className="flex flex-1 items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" />
           <span>Loading observed activities...</span>
         </div>
       ) : isError ? (
-        <div
-          role="alert"
-          className="flex flex-col items-start gap-3 rounded-md border border-destructive/40 bg-destructive/10 p-4 text-xs text-destructive"
-        >
-          <div className="flex items-start gap-2">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <div>
-              <p className="font-medium">Unable to load activities</p>
-              <p className="mt-0.5 text-[11px]">
-                {error?.message ?? "Request failed."}
-              </p>
-              {error instanceof ApiClientError && error.details?.length ? (
-                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px]">
-                  {error.details.map((detail, index) => (
-                    <li key={`${detail.field}-${index}`}>
-                      {detail.field}: {detail.issue}
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-            </div>
-          </div>
-          <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-            Retry
-          </Button>
-        </div>
+        <ErrorAlert
+          title="Unable to load activities"
+          error={error}
+          onRetry={onRetry}
+          className="p-4"
+        />
       ) : activities.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center rounded-md border border-dashed bg-muted/20 px-4 py-12 text-center">
           <Activity className="mb-2 h-6 w-6 text-muted-foreground" />
@@ -255,8 +226,9 @@ export function ActivityListPanel({
                 >
                   <button
                     type="button"
+                    aria-current={isSelected ? "true" : undefined}
                     onClick={() => onSelectActivity(activity)}
-                    className="flex w-full items-start justify-between gap-3 px-3 py-2.5 text-left focus-visible:outline-none"
+                    className="flex w-full items-start justify-between gap-3 px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                   >
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -266,7 +238,13 @@ export function ActivityListPanel({
                         <Badge variant="secondary">
                           {ACTIVITY_CATEGORY_LABELS[activity.category]}
                         </Badge>
-                        <Badge variant="outline">
+                        <Badge
+                          variant={
+                            activity.classification_source === "user"
+                              ? "default"
+                              : "outline"
+                          }
+                        >
                           Source:{" "}
                           {
                             CLASSIFICATION_SOURCE_LABELS[
@@ -301,33 +279,13 @@ export function ActivityListPanel({
             })}
           </ul>
 
-          <div className="flex items-center justify-between pt-1 text-[11px] text-muted-foreground">
-            <span>
-              Showing {offset + 1}–{offset + activities.length} of {total}
-            </span>
-            <div className="flex items-center gap-1.5">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={!canPrevious}
-                onClick={() => onOffsetChange(Math.max(0, offset - limit))}
-              >
-                <ChevronLeft />
-                Previous
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={!canNext}
-                onClick={() => onOffsetChange(offset + limit)}
-              >
-                Next
-                <ChevronRight />
-              </Button>
-            </div>
-          </div>
+          <PaginationControls
+            offset={offset}
+            limit={limit}
+            itemCount={activities.length}
+            total={total}
+            onOffsetChange={onOffsetChange}
+          />
         </>
       )}
     </div>

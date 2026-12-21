@@ -36,15 +36,27 @@ export async function apiRequest<T>(
 ): Promise<T> {
   const { body, headers, ...init } = options;
 
-  const response = await fetch(buildApiUrl(path), {
-    ...init,
-    headers: {
-      Accept: "application/json",
-      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-      ...headers,
-    },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  let response: Response;
+  try {
+    response = await fetch(buildApiUrl(path), {
+      ...init,
+      headers: {
+        Accept: "application/json",
+        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...headers,
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch (error) {
+    if (error instanceof ApiClientError) {
+      throw error;
+    }
+    throw new ApiClientError(0, {
+      code: "NETWORK_ERROR",
+      message:
+        "Cannot reach the KlishtAlasa API server. Verify the backend is running and reachable.",
+    });
+  }
 
   if (response.status === 204) {
     return undefined as T;
@@ -52,7 +64,14 @@ export async function apiRequest<T>(
 
   const contentType = response.headers.get("content-type") ?? "";
   const isJson = contentType.includes("application/json");
-  const parsedBody = isJson ? ((await response.json()) as unknown) : null;
+  let parsedBody: unknown = null;
+  if (isJson) {
+    try {
+      parsedBody = (await response.json()) as unknown;
+    } catch {
+      parsedBody = null;
+    }
+  }
 
   if (!response.ok) {
     const errorPayload = extractErrorPayload(response, parsedBody);

@@ -32,6 +32,12 @@ describe("KlishtAlasa frontend bootstrap", () => {
     expect(
       screen.getByRole("link", { name: "Activity Monitor" }),
     ).toHaveAttribute("href", "/activities");
+    expect(
+      screen.getByRole("link", { name: "Open Activity Monitor" }),
+    ).toHaveAttribute("href", "/activities");
+    expect(
+      screen.getByRole("link", { name: "Manage Goals" }),
+    ).toHaveAttribute("href", "/goals");
     expect(screen.getByText("Today Activities")).toBeInTheDocument();
     expect(screen.getByText("Reminders")).toBeInTheDocument();
     expect(screen.getByText("To-do List")).toBeInTheDocument();
