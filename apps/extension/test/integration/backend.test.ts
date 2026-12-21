@@ -133,7 +133,7 @@ describe.skipIf(!available)("integration with the real backend", () => {
     expect(body.events).toHaveLength(1);
 
     row = (await list()).data.find((r) => r.event_id === event.event_id)!;
-    expect([row.category, row.classification_source]).toEqual(["entertainment", "user"]); // not overwritten
+    expect([row.category, row.classification_source]).toEqual(["entertainment", "override"]); // not overwritten (a manual correction is a domain override since backend v0.4)
     expect((await list()).data.filter((r) => r.event_id === event.event_id)).toHaveLength(1); // not duplicated
   });
 

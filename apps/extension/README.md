@@ -91,8 +91,8 @@ contract (`docs/API.md`) gives `ActivityEventIn` exactly the five fields above w
 deterministic domain rules (suffix match on a dot boundary, so `notkhanacademy.org` and
 `khanacademy.org.evil.example` do **not** match `khanacademy.org`). A second rule set in the extension would
 be a duplicate that cannot be sent anywhere and could only drift. The backend's `classification_source`
-(`rule` / `user` / `unknown`) is authoritative, and a manual correction applies to one stored event and is
-never overwritten when the same (old) event is re-sent, because a re-sent `event_id` is reported as a
+(`rule` / `unknown` / `override`; legacy `user`) is authoritative, and a manual correction is a persistent classification of the whole
+domain (backend domain overrides, see `docs/API.md`). It is never overwritten when the same (old) event is re-sent, because a re-sent `event_id` is reported as a
 duplicate and left untouched. Integration tests prove this against the real backend.
 
 ## Delivery, buffering and retry
