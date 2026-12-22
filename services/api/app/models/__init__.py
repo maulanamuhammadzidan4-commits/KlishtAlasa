@@ -1,5 +1,6 @@
 """ORM models. Import every model here so Alembic metadata sees it."""
 
+from app.models.achievement import Achievement
 from app.models.activity import (
     ActivityCategory,
     ActivityEvent,
@@ -13,6 +14,7 @@ from app.models.recommendation import Recommendation, RecommendationKind, Recomm
 from app.models.source import DocumentChunk, SourceDocument, SourceStatus
 
 __all__ = [
+    "Achievement",
     "ActivityCategory",
     "ActivityEvent",
     "ActivitySource",
