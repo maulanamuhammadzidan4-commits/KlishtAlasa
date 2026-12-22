@@ -6,14 +6,20 @@ export class ApiClientError extends Error {
   readonly code: string;
   readonly details?: ApiErrorPayload["details"];
   readonly requestId?: string;
+  readonly retryAfter?: string;
 
-  constructor(status: number, payload: ApiErrorPayload) {
+  constructor(
+    status: number,
+    payload: ApiErrorPayload,
+    retryAfter?: string | null,
+  ) {
     super(payload.message);
     this.name = "ApiClientError";
     this.status = status;
     this.code = payload.code;
     this.details = payload.details;
     this.requestId = payload.request_id;
+    this.retryAfter = retryAfter?.trim() || undefined;
   }
 }
 
@@ -75,7 +81,11 @@ export async function apiRequest<T>(
 
   if (!response.ok) {
     const errorPayload = extractErrorPayload(response, parsedBody);
-    throw new ApiClientError(response.status, errorPayload);
+    throw new ApiClientError(
+      response.status,
+      errorPayload,
+      response.headers.get("retry-after"),
+    );
   }
 
   return parsedBody as T;

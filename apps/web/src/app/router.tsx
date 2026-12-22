@@ -3,6 +3,7 @@ import { createBrowserRouter, type RouteObject } from "react-router-dom";
 import { AppShellLayout } from "@/components/layout";
 import {
   ActivitiesPage,
+  ChatPage,
   DashboardPage,
   GoalsPage,
   NotFoundPage,
@@ -29,6 +30,10 @@ export const appRoutes: RouteObject[] = [
       {
         path: "schedule",
         element: <SchedulePage />,
+      },
+      {
+        path: "chat",
+        element: <ChatPage />,
       },
       {
         path: "*",
