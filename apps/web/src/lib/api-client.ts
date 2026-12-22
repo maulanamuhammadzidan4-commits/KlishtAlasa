@@ -6,14 +6,20 @@ export class ApiClientError extends Error {
   readonly code: string;
   readonly details?: ApiErrorPayload["details"];
   readonly requestId?: string;
+  readonly retryAfter?: string;
 
-  constructor(status: number, payload: ApiErrorPayload) {
+  constructor(
+    status: number,
+    payload: ApiErrorPayload,
+    retryAfter?: string | null,
+  ) {
     super(payload.message);
     this.name = "ApiClientError";
     this.status = status;
     this.code = payload.code;
     this.details = payload.details;
     this.requestId = payload.request_id;
+    this.retryAfter = retryAfter?.trim() || undefined;
   }
 }
 
@@ -36,15 +42,27 @@ export async function apiRequest<T>(
 ): Promise<T> {
   const { body, headers, ...init } = options;
 
-  const response = await fetch(buildApiUrl(path), {
-    ...init,
-    headers: {
-      Accept: "application/json",
-      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-      ...headers,
-    },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  let response: Response;
+  try {
+    response = await fetch(buildApiUrl(path), {
+      ...init,
+      headers: {
+        Accept: "application/json",
+        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...headers,
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch (error) {
+    if (error instanceof ApiClientError) {
+      throw error;
+    }
+    throw new ApiClientError(0, {
+      code: "NETWORK_ERROR",
+      message:
+        "Cannot reach the KlishtAlasa API server. Verify the backend is running and reachable.",
+    });
+  }
 
   if (response.status === 204) {
     return undefined as T;
@@ -52,11 +70,22 @@ export async function apiRequest<T>(
 
   const contentType = response.headers.get("content-type") ?? "";
   const isJson = contentType.includes("application/json");
-  const parsedBody = isJson ? ((await response.json()) as unknown) : null;
+  let parsedBody: unknown = null;
+  if (isJson) {
+    try {
+      parsedBody = (await response.json()) as unknown;
+    } catch {
+      parsedBody = null;
+    }
+  }
 
   if (!response.ok) {
     const errorPayload = extractErrorPayload(response, parsedBody);
-    throw new ApiClientError(response.status, errorPayload);
+    throw new ApiClientError(
+      response.status,
+      errorPayload,
+      response.headers.get("retry-after"),
+    );
   }
 
   return parsedBody as T;

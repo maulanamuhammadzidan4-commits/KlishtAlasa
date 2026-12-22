@@ -19,7 +19,7 @@ export function NotFoundPage() {
           </CardHeader>
           <CardContent className="space-y-3">
             <p className="text-xs text-muted-foreground">
-              This route is not part of the KlishtAlasa bootstrap shell.
+              The requested page does not exist in KlishtAlasa.
             </p>
             <Link to="/">
               <Button size="sm">Return to Dashboard</Button>

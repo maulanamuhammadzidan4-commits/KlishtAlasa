@@ -1,9 +1,16 @@
 import type { ReactNode } from "react";
 import { NavLink, Outlet } from "react-router-dom";
-import { Activity, CalendarDays, LayoutDashboard, Target } from "lucide-react";
+import {
+  Activity,
+  CalendarDays,
+  LayoutDashboard,
+  MessageSquare,
+  Target,
+} from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
+import { ThemeSelector } from "@/components/layout/ThemeSelector";
 import { env } from "@/lib/env";
 import { cn } from "@/lib/utils";
 
@@ -19,6 +26,7 @@ const PRIMARY_NAV_ITEMS: NavItem[] = [
   { to: "/goals", label: "Goals", icon: Target },
   { to: "/activities", label: "Activity Monitor", icon: Activity },
   { to: "/schedule", label: "Schedule", icon: CalendarDays },
+  { to: "/chat", label: "AI Supervisor", icon: MessageSquare },
 ];
 
 export interface AppShellProps {
@@ -51,7 +59,7 @@ export function AppShell({ children }: AppShellProps) {
             </div>
           </div>
           <Badge variant="outline" className="md:hidden">
-            Shell
+            Local
           </Badge>
         </div>
 
@@ -68,7 +76,7 @@ export function AppShell({ children }: AppShellProps) {
               end={end}
               className={({ isActive }) =>
                 cn(
-                  "flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors",
+                  "flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   isActive
                     ? "bg-accent text-accent-foreground"
                     : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
@@ -81,19 +89,22 @@ export function AppShell({ children }: AppShellProps) {
           ))}
         </nav>
 
-        <div className="hidden border-t px-3 py-2.5 md:block">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-muted-foreground">
-              Bootstrap Shell
-            </span>
-            <Badge variant="muted">v0.1.0</Badge>
+        <div className="border-t px-3 py-2 md:py-2.5">
+          <ThemeSelector />
+          <div className="mt-2.5 hidden border-t pt-2.5 md:block">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-muted-foreground">
+                Local Workspace
+              </span>
+              <Badge variant="muted">v0.1.0</Badge>
+            </div>
+            <p
+              className="mt-1 truncate font-mono text-[10px] text-muted-foreground"
+              title={env.apiBaseUrl}
+            >
+              API: {env.apiBaseUrl}
+            </p>
           </div>
-          <p
-            className="mt-1 truncate font-mono text-[10px] text-muted-foreground"
-            title={env.apiBaseUrl}
-          >
-            API: {env.apiBaseUrl}
-          </p>
         </div>
       </aside>
 

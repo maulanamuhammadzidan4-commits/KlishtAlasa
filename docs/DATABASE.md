@@ -129,6 +129,44 @@ pending, accepted, edited, rejected, expired. Never execute arbitrary
 AI-generated payloads; map approved types to explicit backend
 operations.
 
+#### AI Supervisor tables: implemented (migrations `ai01`–`ai03`)
+
+All new; each chains from `0002` (`0002 → ai01 → ai02 → ai03`). Ids are UUID
+strings, timestamps UTC (`UTCDateTime`). Single-user app: no owner columns.
+
+-   **`source_documents`**: `id`, `title` (1–120), `original_filename`
+    (display only), `media_type`, `size_bytes`, `content_sha256` (UNIQUE,
+    duplicate detection), `storage_name` (generated `<uuid>.bin`; files live
+    under `KLISHTALASA_SOURCES_DIR`, outside any static path), `status`
+    (`pending|processing|ready|failed`, indexed), `error_code?`,
+    `error_message?`, `processing_attempts`, `page_count?`, `chunk_count`,
+    `summary?`, `created_at`, `updated_at`, `processed_at?`.
+-   **`document_chunks`**: `id`, `source_id` (FK → source_documents,
+    `ON DELETE CASCADE`, indexed), `chunk_index` (UNIQUE with `source_id`),
+    `text`, `locator?`, `created_at`.
+-   **`document_chunks_fts`**: SQLite FTS5 virtual table (`text`, plus
+    unindexed `chunk_id`, `source_id`). It is not a normal table: it has no
+    FK, so the application deletes its rows explicitly when a source or its
+    chunks are removed. Alembic ignores it and its shadow tables
+    (`include_object` in `alembic/env.py`).
+-   **`conversations`**: `id`, `title?`, `created_at`, `updated_at` (indexed).
+-   **`conversation_messages`**: `id`, `conversation_id` (FK,
+    `ON DELETE CASCADE`), `seq` (>= 1, `UNIQUE(conversation_id, seq)` gives
+    deterministic order), `role` (`user|assistant`), `content`,
+    `grounding?` (`documents|general`), `citations?` (JSON snapshot),
+    `context_used?` (JSON counts), `model?`, `usage?` (JSON, provider-reported
+    only), `created_at`.
+-   **`recommendations`** (extends the design above): adds `evidence`
+    (JSON: goal ids, activity window, source/chunk ids), `conversation_id?`
+    (FK, `ON DELETE SET NULL`), `model?`, `updated_at`, `completed_at?`.
+    `status` additionally allows the approved `completed`. CHECK constraints
+    enforce `kind`, `status` and title length. `payload` is stored but never
+    executed.
+
+Deleting a source removes its file, chunks and FTS rows. Citations and
+recommendation evidence keep historical snapshots and are not cascaded.
+Downgrades drop only these tables.
+
 ### reports
 
 `id`, `period_start`, `period_end`, `format`, `content`, `generated_at`.

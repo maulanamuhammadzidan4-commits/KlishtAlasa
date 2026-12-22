@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Activity, Calendar } from "lucide-react";
+import { Activity, AlertCircle, Calendar } from "lucide-react";
 
 import {
   EmptyPanelState,
@@ -27,6 +27,7 @@ import {
   DEFAULT_SUMMARY_DOMAIN_LIMIT,
 } from "@/features/activities/api";
 import { useDocumentTitle } from "@/hooks/use-document-title";
+import { clampPageOffset } from "@/lib/pagination";
 import type { ActivityCategory, ActivityRecord } from "@/types/activities";
 
 const PRESET_OPTIONS: Array<{
@@ -37,16 +38,6 @@ const PRESET_OPTIONS: Array<{
   { id: "last_7_days", label: "Last 7 Days" },
   { id: "last_30_days", label: "Last 30 Days" },
 ];
-
-function clampPageOffset(offset: number, limit: number, total: number): number {
-  if (offset <= 0 || total <= 0 || limit <= 0) {
-    return 0;
-  }
-  if (offset >= total) {
-    return Math.floor((total - 1) / limit) * limit;
-  }
-  return offset;
-}
 
 export function ActivitiesPage() {
   useDocumentTitle("Activity Monitor");
@@ -213,48 +204,72 @@ export function ActivitiesPage() {
       <div className="min-h-0 flex-1 space-y-3.5 overflow-auto p-3.5">
         <section
           aria-label="Period selector"
-          className="flex flex-wrap items-end justify-between gap-3 rounded-lg border bg-card px-3.5 py-2.5 shadow-xs"
+          className="space-y-2 rounded-lg border bg-card px-3.5 py-2.5 shadow-xs"
         >
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <Calendar className="h-3.5 w-3.5" />
-              Period
-            </span>
-            {PRESET_OPTIONS.map((option) => (
-              <Button
-                key={option.id}
-                type="button"
-                variant={preset === option.id ? "default" : "outline"}
-                size="sm"
-                onClick={() => handlePresetSelect(option.id)}
-              >
-                {option.label}
-              </Button>
-            ))}
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                <Calendar className="h-3.5 w-3.5" />
+                Period
+              </span>
+              {PRESET_OPTIONS.map((option) => (
+                <Button
+                  key={option.id}
+                  type="button"
+                  variant={preset === option.id ? "default" : "outline"}
+                  size="sm"
+                  onClick={() => handlePresetSelect(option.id)}
+                >
+                  {option.label}
+                </Button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-end gap-2.5">
+              <div className="space-y-1">
+                <Label htmlFor="activity-start-date">Start Date</Label>
+                <Input
+                  id="activity-start-date"
+                  type="date"
+                  value={dateRange.startDate}
+                  aria-invalid={Boolean(utcPeriod.error)}
+                  onChange={(e) => handleDateChange("startDate", e.target.value)}
+                  className="w-36"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="activity-end-date">End Date</Label>
+                <Input
+                  id="activity-end-date"
+                  type="date"
+                  value={dateRange.endDate}
+                  aria-invalid={Boolean(utcPeriod.error)}
+                  onChange={(e) => handleDateChange("endDate", e.target.value)}
+                  className="w-36"
+                />
+              </div>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-end gap-2.5">
-            <div className="space-y-1">
-              <Label htmlFor="activity-start-date">Start Date</Label>
-              <Input
-                id="activity-start-date"
-                type="date"
-                value={dateRange.startDate}
-                onChange={(e) => handleDateChange("startDate", e.target.value)}
-                className="w-36"
-              />
+          {utcPeriod.error ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-danger-border bg-danger-surface px-3 py-2 text-xs text-danger-foreground"
+            >
+              <span className="flex items-center gap-1.5">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                {utcPeriod.error}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handlePresetSelect("today")}
+              >
+                Reset to Today
+              </Button>
             </div>
-            <div className="space-y-1">
-              <Label htmlFor="activity-end-date">End Date</Label>
-              <Input
-                id="activity-end-date"
-                type="date"
-                value={dateRange.endDate}
-                onChange={(e) => handleDateChange("endDate", e.target.value)}
-                className="w-36"
-              />
-            </div>
-          </div>
+          ) : null}
         </section>
 
         <ActivitySummaryPanel
@@ -263,11 +278,13 @@ export function ActivitiesPage() {
           isError={summaryQuery.isError}
           error={summaryQuery.error}
           periodError={utcPeriod.error}
+          activeDomain={domainFilter}
+          hasActiveListFilters={Boolean(categoryFilter || domainFilter)}
           onRetry={() => {
             void summaryQuery.refetch();
           }}
           onSelectDomain={(domain) => {
-            setDomainFilter(domain);
+            setDomainFilter((prev) => (prev === domain ? "" : domain));
             setOffset(0);
           }}
         />

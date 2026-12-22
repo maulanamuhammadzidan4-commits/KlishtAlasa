@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { CheckCircle2, Info } from "lucide-react";
 
+import { ErrorAlert } from "@/components/layout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -15,7 +16,6 @@ import {
   formatLocalTimestamp,
   formatObservedDuration,
 } from "@/features/activities/period";
-import { ApiClientError } from "@/lib/api-client";
 import {
   ACTIVITY_CATEGORIES,
   type ActivityCategory,
@@ -190,29 +190,12 @@ export function ActivityDetailPanel({
           </span>
         </div>
 
-        {actionError ? (
-          <div
-            role="alert"
-            className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-          >
-            <p className="font-medium">{actionError.message}</p>
-            {actionError instanceof ApiClientError &&
-            actionError.details?.length ? (
-              <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px]">
-                {actionError.details.map((detail, index) => (
-                  <li key={`${detail.field}-${index}`}>
-                    {detail.field}: {detail.issue}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </div>
-        ) : null}
+        <ErrorAlert error={actionError} className="px-3 py-2" />
 
         {lastUpdatedCategory ? (
           <div
             role="status"
-            className="flex items-center gap-2 rounded-md border border-emerald-600/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-400"
+            className="flex items-center gap-2 rounded-md border border-success-border bg-success-surface px-3 py-2 text-xs text-success-foreground"
           >
             <CheckCircle2 className="h-4 w-4 shrink-0" />
             <span>

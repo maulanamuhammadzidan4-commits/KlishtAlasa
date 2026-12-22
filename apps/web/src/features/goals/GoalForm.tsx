@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 
+import { ErrorAlert } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,12 +12,12 @@ import {
   GOAL_STATUS_LABELS,
 } from "@/features/goals/labels";
 import {
+  MAX_GOAL_TITLE_LENGTH,
   validateGoalForm,
   wouldCreateParentCycle,
   type GoalFormErrors,
   type GoalFormValues,
 } from "@/features/goals/validation";
-import { ApiClientError } from "@/lib/api-client";
 import {
   GOAL_CATEGORIES,
   GOAL_PRIORITIES,
@@ -75,6 +76,12 @@ export function GoalForm({
     return true;
   });
 
+  const missingCurrentParentId =
+    values.parent_goal_id &&
+    !availableParentGoals.some((goal) => goal.id === values.parent_goal_id)
+      ? values.parent_goal_id
+      : null;
+
   function updateField<K extends keyof GoalFormValues>(
     field: K,
     nextValue: GoalFormValues[K],
@@ -118,26 +125,15 @@ export function GoalForm({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-3" noValidate>
-      {submitError ? (
-        <div
-          role="alert"
-          className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-        >
-          <p className="font-medium">{submitError.message}</p>
-          {submitError instanceof ApiClientError && submitError.details?.length ? (
-            <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px]">
-              {submitError.details.map((detail, idx) => (
-                <li key={`${detail.field}-${idx}`}>
-                  {detail.field}: {detail.issue}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
-      ) : null}
+      <ErrorAlert error={submitError} className="px-3 py-2" />
 
       <div className="space-y-1.5">
-        <Label htmlFor="goal-title">Title</Label>
+        <div className="flex items-center justify-between gap-2">
+          <Label htmlFor="goal-title">Title</Label>
+          <span className="text-[10px] text-muted-foreground">
+            {values.title.trim().length}/{MAX_GOAL_TITLE_LENGTH}
+          </span>
+        </div>
         <Input
           id="goal-title"
           name="title"
@@ -249,6 +245,11 @@ export function GoalForm({
           disabled={isSubmitting}
         >
           <option value="">None (top-level goal)</option>
+          {missingCurrentParentId ? (
+            <option value={missingCurrentParentId}>
+              Current parent ({missingCurrentParentId.slice(0, 8)}…)
+            </option>
+          ) : null}
           {availableParentGoals.map((goal) => (
             <option key={goal.id} value={goal.id}>
               {goal.title} ({GOAL_CATEGORY_LABELS[goal.category]})
@@ -261,7 +262,12 @@ export function GoalForm({
       </div>
 
       <div className="space-y-1.5">
-        <Label htmlFor="goal-description">Description</Label>
+        <div className="flex items-center justify-between gap-2">
+          <Label htmlFor="goal-description">Description</Label>
+          <span className="text-[10px] text-muted-foreground">
+            {values.description.trim().length}/2000
+          </span>
+        </div>
         <Textarea
           id="goal-description"
           name="description"

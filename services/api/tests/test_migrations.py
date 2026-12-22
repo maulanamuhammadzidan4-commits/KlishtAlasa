@@ -23,6 +23,17 @@ def alembic(db_path: Path, *args: str) -> subprocess.CompletedProcess:
     )
 
 
+def current_head() -> str:
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    cfg = Config(str(API_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(API_ROOT / "alembic"))
+    heads = ScriptDirectory.from_config(cfg).get_heads()
+    assert len(heads) == 1, heads
+    return heads[0]
+
+
 def tables(db_path: Path) -> set[str]:
     with sqlite3.connect(db_path) as conn:
         rows = conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
@@ -43,7 +54,7 @@ def test_upgrade_from_empty_database(db_path):
     with sqlite3.connect(db_path) as conn:
         version = conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
         cols = {r[1] for r in conn.execute("PRAGMA table_info(goals)")}
-    assert version == "0003"  # current head
+    assert version == current_head()
     assert cols == {
         "id", "title", "description", "category", "parent_goal_id",
         "priority", "status", "target_date", "created_at", "updated_at",
@@ -201,6 +212,41 @@ def test_upgrade_0002_to_0003_preserves_every_existing_row(db_path):
     assert alembic(db_path, "check").returncode == 0  # models and migrations agree
 
 
+def test_upgrade_0003_to_final_head_preserves_events_and_overrides(db_path):
+    assert alembic(db_path, "upgrade", "0003").returncode == 0
+    with sqlite3.connect(db_path) as conn:
+        _insert_event(conn, 1, "netflix.com", "research", "override")
+        _insert_event(conn, 2, "khanacademy.org", "learning", "rule")
+        conn.execute(
+            "INSERT INTO domain_classification_overrides VALUES ('netflix.com','research',?,?)",
+            (ROW_TS, ROW_TS),
+        )
+        events_before = conn.execute(
+            "SELECT * FROM activity_events ORDER BY id"
+        ).fetchall()
+        overrides_before = conn.execute(
+            "SELECT * FROM domain_classification_overrides ORDER BY domain"
+        ).fetchall()
+
+    result = alembic(db_path, "upgrade", "head")
+    assert result.returncode == 0, result.stderr
+
+    with sqlite3.connect(db_path) as conn:
+        events_after = conn.execute(
+            "SELECT * FROM activity_events ORDER BY id"
+        ).fetchall()
+        overrides_after = conn.execute(
+            "SELECT * FROM domain_classification_overrides ORDER BY domain"
+        ).fetchall()
+        version = conn.execute(
+            "SELECT version_num FROM alembic_version"
+        ).fetchone()[0]
+
+    assert events_after == events_before
+    assert overrides_after == overrides_before
+    assert version == current_head()
+
+
 def test_0003_accepts_override_source_and_still_rejects_others(db_path):
     assert alembic(db_path, "upgrade", "head").returncode == 0
     with sqlite3.connect(db_path) as conn:
@@ -253,3 +299,116 @@ def test_downgrade_0003_keeps_manual_decisions_and_drops_only_the_override_table
             _insert_event(conn, 4, "example.org", "other", "override")
 
     assert alembic(db_path, "upgrade", "head").returncode == 0  # and forward again
+# ---------- AI Supervisor: source documents (ai01) ----------
+
+def test_ai01_upgrade_preserves_existing_data_and_creates_fts(db_path):
+    assert alembic(db_path, "upgrade", "0003").returncode == 0
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO goals (id, title, category, priority, status, created_at, updated_at) "
+            "VALUES ('g1', 't', 'english', 2, 'active', '2026-01-01 00:00:00', '2026-01-01 00:00:00')"
+        )
+    assert "source_documents" not in tables(db_path)
+    result = alembic(db_path, "upgrade", "ai01")
+    assert result.returncode == 0, result.stderr
+    assert {"source_documents", "document_chunks", "document_chunks_fts"} <= tables(db_path)
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("SELECT count(*) FROM goals").fetchone()[0] == 1
+        conn.execute("INSERT INTO document_chunks_fts (text, chunk_id, source_id) VALUES ('alpha beta', 'c', 's')")
+        assert conn.execute("SELECT chunk_id FROM document_chunks_fts WHERE document_chunks_fts MATCH 'beta'").fetchone()[0] == "c"
+
+
+def test_ai01_downgrade_removes_only_ai_tables(db_path):
+    assert alembic(db_path, "upgrade", "head").returncode == 0
+    assert alembic(db_path, "downgrade", "0003").returncode == 0
+    t = tables(db_path)
+    assert not {"source_documents", "document_chunks", "document_chunks_fts"} & t
+    assert {"goals", "activity_events", "domain_classification_overrides"} <= t
+
+
+def test_source_constraints_and_cascade_enforced(db_path):
+    assert alembic(db_path, "upgrade", "head").returncode == 0
+    ts = "2026-12-22 09:00:00"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+        def insert(**kw):
+            row = dict(id="s1", title="t", original_filename="f.pdf", media_type="application/pdf",
+                       size_bytes=1, content_sha256="h1", storage_name="x.bin", status="pending",
+                       processing_attempts=0, chunk_count=0, created_at=ts, updated_at=ts)
+            row.update(kw)
+            conn.execute(f"INSERT INTO source_documents ({', '.join(row)}) VALUES ({', '.join('?' for _ in row)})", list(row.values()))
+
+        insert()
+        for bad in (dict(id="b1", content_sha256="h2", status="done"), dict(id="b2", content_sha256="h1"),
+                    dict(id="b3", content_sha256="h3", title=""), dict(id="b4", content_sha256="h4", size_bytes=-1)):
+            with pytest.raises(sqlite3.IntegrityError):
+                insert(**bad)
+        conn.execute("INSERT INTO document_chunks (id, source_id, chunk_index, text, created_at) VALUES ('c1','s1',0,'t',?)", (ts,))
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO document_chunks (id, source_id, chunk_index, text, created_at) VALUES ('c2','s1',0,'t',?)", (ts,))
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO document_chunks (id, source_id, chunk_index, text, created_at) VALUES ('c3','nope',0,'t',?)", (ts,))
+        conn.execute("DELETE FROM source_documents WHERE id='s1'")
+        assert conn.execute("SELECT count(*) FROM document_chunks").fetchone()[0] == 0
+
+
+# ---------- AI Supervisor: conversations (ai02) ----------
+
+def test_conversation_constraints_and_cascade_enforced(db_path):
+    assert alembic(db_path, "upgrade", "head").returncode == 0
+    ts = "2026-12-22 09:00:00"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("INSERT INTO conversations (id, created_at, updated_at) VALUES ('c1', ?, ?)", (ts, ts))
+
+        def msg(id, seq=1, role="user", conv="c1", grounding=None):
+            conn.execute(
+                "INSERT INTO conversation_messages (id, conversation_id, seq, role, content, grounding, created_at) "
+                "VALUES (?, ?, ?, ?, 'x', ?, ?)", (id, conv, seq, role, grounding, ts))
+
+        msg("m1")
+        for bad in (dict(id="b1"), dict(id="b2", seq=0), dict(id="b3", seq=2, role="system"),
+                    dict(id="b4", seq=2, conv="missing"), dict(id="b5", seq=2, grounding="web")):
+            with pytest.raises(sqlite3.IntegrityError):
+                msg(**bad)
+        conn.execute("DELETE FROM conversations WHERE id='c1'")
+        assert conn.execute("SELECT count(*) FROM conversation_messages").fetchone()[0] == 0
+
+
+def test_ai02_downgrade_keeps_sources(db_path):
+    assert alembic(db_path, "upgrade", "head").returncode == 0
+    assert alembic(db_path, "downgrade", "ai01").returncode == 0
+    t = tables(db_path)
+    assert "conversations" not in t and "source_documents" in t
+
+
+# ---------- AI Supervisor: recommendations (ai03) ----------
+
+def test_recommendation_constraints_and_set_null(db_path):
+    assert alembic(db_path, "upgrade", "head").returncode == 0
+    ts = "2026-12-22 09:00:00"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("INSERT INTO conversations (id, created_at, updated_at) VALUES ('c1', ?, ?)", (ts, ts))
+
+        def rec(id, kind="study", status="pending", title="t", conv="c1"):
+            conn.execute(
+                "INSERT INTO recommendations (id, kind, title, rationale, status, conversation_id, created_at, updated_at) "
+                "VALUES (?, ?, ?, 'r', ?, ?, ?, ?)", (id, kind, title, status, conv, ts, ts))
+
+        rec("r1")
+        for status in ("accepted", "edited", "rejected", "expired", "completed"):
+            rec(f"ok-{status}", status=status)
+        for bad in (dict(id="b1", status="dismissed"), dict(id="b2", kind="chat"), dict(id="b3", title=""),
+                    dict(id="b4", conv="missing")):
+            with pytest.raises(sqlite3.IntegrityError):
+                rec(**bad)
+        conn.execute("DELETE FROM conversations WHERE id='c1'")
+        assert conn.execute("SELECT conversation_id FROM recommendations WHERE id='r1'").fetchone()[0] is None
+
+
+def test_ai03_downgrade_chain(db_path):
+    assert alembic(db_path, "upgrade", "head").returncode == 0
+    assert alembic(db_path, "downgrade", "ai02").returncode == 0
+    assert "recommendations" not in tables(db_path) and "conversations" in tables(db_path)

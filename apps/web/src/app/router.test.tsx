@@ -32,6 +32,15 @@ describe("KlishtAlasa frontend bootstrap", () => {
     expect(
       screen.getByRole("link", { name: "Activity Monitor" }),
     ).toHaveAttribute("href", "/activities");
+    expect(
+      screen.getByRole("link", { name: "AI Supervisor" }),
+    ).toHaveAttribute("href", "/chat");
+    expect(
+      screen.getByRole("link", { name: "Open Activity Monitor" }),
+    ).toHaveAttribute("href", "/activities");
+    expect(
+      screen.getByRole("link", { name: "Manage Goals" }),
+    ).toHaveAttribute("href", "/goals");
     expect(screen.getByText("Today Activities")).toBeInTheDocument();
     expect(screen.getByText("Reminders")).toBeInTheDocument();
     expect(screen.getByText("To-do List")).toBeInTheDocument();
@@ -68,6 +77,16 @@ describe("KlishtAlasa frontend bootstrap", () => {
       screen.getByRole("heading", { level: 3, name: "Schedule" }),
     ).toBeInTheDocument();
     expect(screen.getByText("Summary")).toBeInTheDocument();
+  });
+
+  it("renders the AI Supervisor chat route", () => {
+    renderRoute("/chat");
+
+    expect(
+      screen.getByRole("heading", { level: 1, name: "AI Supervisor" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Conversations")).toBeInTheDocument();
+    expect(screen.getByText("Select a conversation")).toBeInTheDocument();
   });
 
   it("renders the fallback route for unknown paths", () => {
