@@ -1,6 +1,6 @@
 # KlishtAlasa --- MVP Development Roadmap
 
-**Status:** Initial roadmap \| **Version:** 0.1 \| **Date:** 2026-12-15
+**Status:** MVP in progress; AI Supervisor integration complete \| **Version:** 0.1 \| **Date:** 2026-12-22
 
 ## 1. Delivery goal
 
@@ -133,6 +133,15 @@ recommendations. - Questions are based on user-provided
 topics/material. - One short quiz is not definitive proof of mastery. -
 External AI API is not required.
 
+**Integration status (2026-12-22):** Backend provider adapters, source
+documents, conversation storage, activity/goal context assembly, and
+recommendations are implemented. The web chat integration is complete,
+including Activity context selection and a default 7-day web context, safe
+Markdown rendering, pending-response indicators, context switching, and
+persisted conversations. Automated backend/frontend tests and manual
+end-to-end verification are complete, including real AI responses. External
+provider usage remains explicitly configured and optional.
+
 ### M7 --- Weekly reports and end-to-end validation
 
 **Goal:** complete the evaluation loop.\
@@ -147,6 +156,14 @@ Acceptance: - Weekly reports export in both formats. -
 Activity/Achievement/Knowledge are distinct. - Report includes target vs
 actual and evaluation caveats. - Export is user initiated. - Core flow
 works from goal creation to report export.
+
+## Remaining MVP milestones
+
+- **M4:** implement the Progress Tracker and manual achievement workflows.
+- **M5:** implement the Policy & Restriction Engine with approval, pause,
+  override, audit, and disclosure behavior.
+- **M7:** implement weekly reports, Markdown/JSON export, and the remaining
+  end-to-end evaluation loop.
 
 ## 4. Work ownership
 

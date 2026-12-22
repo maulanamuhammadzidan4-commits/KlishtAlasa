@@ -3,7 +3,8 @@
 FastAPI + SQLAlchemy 2.x + Alembic + Pydantic v2 + SQLite. Local-first, single-user.
 Baseline docs: `docs/ARCHITECTURE.md`, `docs/DATABASE.md`, `docs/API.md`, `docs/ROADMAP.md`.
 
-Status: Goal Management is implemented. Endpoints:
+Status: Goal Management, Activity Monitor, AI sources, conversations,
+recommendations, and provider adapters are implemented. Core endpoints include:
 
 | Method | Path |
 |---|---|
@@ -14,9 +15,12 @@ Status: Goal Management is implemented. Endpoints:
 | POST | `/api/v1/extension/activity-events` (extension token required) |
 | GET | `/api/v1/activities`, `/api/v1/activities/summary` |
 | PATCH | `/api/v1/activities/{activity_id}/classification` |
+| POST, GET | `/api/v1/sources`, `/api/v1/conversations` |
+| GET, POST, PATCH | `/api/v1/recommendations` |
 
-Behaviour details and error codes: `docs/API.md` (Goals). Activity Monitor backend: see `docs/API.md` (Browser activity). Tasks, AI and
-user authentication are not implemented yet; only extension ingestion is token-protected.
+Behaviour details and error codes: `docs/API.md` (Goals). Activity Monitor backend: see `docs/API.md` (Browser activity). Tasks and
+user authentication are not implemented yet. AI provider use requires explicit
+local configuration.
 
 ## Requirements
 

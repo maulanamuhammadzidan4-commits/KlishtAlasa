@@ -112,6 +112,18 @@ These are the current intended responsibilities and may be revised as implementa
 
 This repository is the project source of truth for implementation artifacts. The decisions above document the agreed direction; they do not imply that the corresponding features are already implemented.
 
+The AI Supervisor backend and chat frontend are integrated. The interface supports
+activity context selection and defaults to a 7-day web activity context,
+conversation persistence, safe Markdown rendering, and pending-response
+indicators. Automated test suites and manual end-to-end verification have been
+completed, including real AI responses. Production AI calls remain provider and
+user configuration dependent.
+
+Remaining roadmap work includes M4 Progress Tracker and manual achievements,
+M5 Policy & Restriction Engine, and M7 Weekly reports and end-to-end
+validation. M0 through M3 and the AI Supervisor integration checkpoint have
+implementation artifacts in this repository.
+
 ## License
 
 This project is distributed under the MIT License. See [LICENSE](LICENSE).

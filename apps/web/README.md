@@ -3,7 +3,13 @@
 React + TypeScript + Vite + Tailwind CSS + shadcn/ui-compatible shell, React Router, and TanStack Query.
 Baseline docs: `docs/ARCHITECTURE.md`, `docs/API.md`, `docs/DATABASE.md`, `docs/ROADMAP.md`.
 
-Status: **Goal Management (`/goals`) and Activity Monitor (`/activities`) integrated** with the FastAPI backend API; **Dashboard (`/`)** and **Schedule (`/schedule`)** remain placeholder shells preserving the approved layout compositions until Tasks & Schedule endpoints are implemented.
+Status: **Goal Management (`/goals`)**, **Activity Monitor (`/activities`)**, and
+**AI Supervisor (`/chat`)** are integrated with the FastAPI backend API.
+AI chat supports persistent conversations, Activity context selection with a
+default 7-day web context, safe Markdown rendering, and pending-response
+indicators. **Dashboard (`/`)** and **Schedule (`/schedule`)** remain
+placeholder shells preserving the approved layout compositions until Tasks &
+Schedule endpoints are implemented.
 
 ## Requirements
 
