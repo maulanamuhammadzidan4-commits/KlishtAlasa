@@ -47,6 +47,68 @@ def session():
 
 # ---------------------------------------------------------------- create / read
 
+def test_m4_full_crud_and_summary_workflow(client, make_goal):
+    """Exercise the real M4 API contract as one create/read/update/summary/delete workflow."""
+    goal = make_goal(category="mathematics")
+    create = client.post(
+        API,
+        json={
+            "goal_id": goal["id"],
+            "category": "mathematics",
+            "title": "Quadratic practice",
+            "description": "Solved a timed set.",
+            "quantity": 20,
+            "unit": "questions",
+            "score": 16,
+            "score_max": 20,
+            "achieved_at": "2025-03-05T10:00:00Z",
+        },
+    )
+    assert create.status_code == 201, create.text
+    achievement = create.json()["data"]
+
+    read = client.get(f"{API}/{achievement['id']}")
+    assert read.status_code == 200
+    assert read.json()["data"] == achievement
+
+    update = client.patch(
+        f"{API}/{achievement['id']}",
+        json={"title": "Quadratic practice updated", "quantity": 24, "score": 18},
+    )
+    assert update.status_code == 200, update.text
+    updated = update.json()["data"]
+    assert updated["title"] == "Quadratic practice updated"
+    assert updated["quantity"] == 24.0
+    assert updated["unit"] == "questions"
+    assert updated["score"] == 18.0
+    assert updated["score_max"] == 20.0
+
+    summary = client.get(
+        f"{API}/summary",
+        params={
+            "start_at": "2025-03-01T00:00:00Z",
+            "end_at": "2025-04-01T00:00:00Z",
+            "category": "mathematics",
+            "goal_id": goal["id"],
+            "bucket": "week",
+            "timezone": "UTC",
+        },
+    )
+    assert summary.status_code == 200, summary.text
+    data = summary.json()["data"]
+    assert data["total_achievements"] == 1
+    assert data["by_category"][0]["quantities"] == [
+        {"unit": "questions", "total": 24.0, "entries": 1}
+    ]
+    assert data["by_category"][0]["scores"]["total_score"] == 18.0
+    assert data["by_category"][0]["scores"]["score_ratio"] == 0.9
+
+    delete = client.delete(f"{API}/{achievement['id']}")
+    assert delete.status_code == 204
+    assert delete.content == b""
+    assert client.get(f"{API}/{achievement['id']}").status_code == 404
+    assert client.delete(f"{API}/{achievement['id']}").status_code == 404
+
 def test_create_minimal_defaults_to_nulls(client):
     r = post(client)
     assert r.status_code == 201
