@@ -118,6 +118,31 @@ is the practical initial option, subject to hardware/runtime validation.
 External AI remains optional. Validate structured AI output before use.
 AI recommends; user approves/edits/rejects important changes.
 
+#### Approved extension: optional external AI (AI Supervisor backend)
+
+KlishtAlasa stays local-first: data, application logic, Goals, Activity
+Monitor and all existing functionality run locally and never require an
+external AI. As an explicitly approved, **optional** extension the backend
+can call two external providers, enabled only by
+`KLISHTALASA_AI_ENABLED=true` (default `false`; when false, no external
+request is made):
+
+-   **Chat role (Groq, default `openai/gpt-oss-120b`):** conversation,
+    contextual analysis, recommendations.
+-   **Document role (Google Gemini, default `gemini-3.8-flash`):** PDF and
+    image understanding for uploaded source documents.
+
+The roles are independent: separate keys, separate adapters behind
+provider interfaces (`app/ai`), no cross-provider fallback, keys read from
+the environment only and never returned or logged. Data sent is limited to
+what an operation needs: the message, explicitly selected document
+excerpts, bounded goal fields and, only on request, an aggregate activity
+summary (no raw events, URLs or page content). Source retrieval is local
+(SQLite FTS5). Uploaded documents are untrusted data. AI output is
+validated; recommendations are inert records that require user decisions
+and change nothing by themselves. This does not change the single-AI /
+no-Multi-Agent decision: it is one Supervisor with two provider roles.
+
 ## 5. Main data flows
 
 ### Browser activity

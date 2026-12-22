@@ -22,6 +22,16 @@ if config.config_file_name is not None:
 target_metadata = Base.metadata
 
 
+def include_object(obj, name, type_, reflected, compare_to):
+    """Ignore the FTS5 virtual table and its shadow tables (managed by ai01).
+
+    Without this, autogenerate would propose dropping them.
+    """
+    if type_ == "table" and name is not None and name.startswith("document_chunks_fts"):
+        return False
+    return True
+
+
 def run_migrations_offline() -> None:
     context.configure(
         url=config.get_main_option("sqlalchemy.url"),
@@ -29,6 +39,7 @@ def run_migrations_offline() -> None:
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
         render_as_batch=True,  # SQLite-friendly ALTERs
+        include_object=include_object,
     )
     with context.begin_transaction():
         context.run_migrations()
@@ -45,6 +56,7 @@ def run_migrations_online() -> None:
             connection=connection,
             target_metadata=target_metadata,
             render_as_batch=True,  # SQLite-friendly ALTERs
+            include_object=include_object,
         )
         with context.begin_transaction():
             context.run_migrations()

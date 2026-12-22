@@ -1,6 +1,14 @@
 from fastapi import APIRouter
 
-from app.api import activities, domain_overrides, goals, health
+from app.api import (
+    activities,
+    conversations,
+    domain_overrides,
+    goals,
+    health,
+    recommendations,
+    sources,
+)
 
 api_router = APIRouter()
 api_router.include_router(health.router)
@@ -8,3 +16,6 @@ api_router.include_router(goals.router)
 api_router.include_router(activities.extension_router)
 api_router.include_router(activities.router)
 api_router.include_router(domain_overrides.router)
+api_router.include_router(sources.router)
+api_router.include_router(conversations.router)
+api_router.include_router(recommendations.router)

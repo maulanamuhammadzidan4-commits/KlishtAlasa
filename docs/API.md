@@ -669,6 +669,283 @@ Allowed decisions: `accepted`, `edited`, `rejected`. Accepted
 recommendations must map to explicit validated backend operations. Never
 execute arbitrary AI-generated code or commands.
 
+#### AI Supervisor backend (implemented, P0)
+
+Optional external-AI capability. Goals and Activity Monitor never depend on it:
+with `KLISHTALASA_AI_ENABLED=false` (the default) **no external request is ever
+made** and every pre-existing endpoint behaves exactly as before.
+
+##### Provider roles and configuration
+
+| Role | Provider | Default model | Used for |
+| ---- | -------- | ------------- | -------- |
+| Chat | Groq (OpenAI-compatible Chat Completions) | `openai/gpt-oss-120b` | conversation, contextual analysis, recommendations |
+| Document | Google Gemini (`generateContent`, inline data) | `gemini-3.8-flash` | PDF/image understanding, OCR-assisted extraction, summary |
+
+| Variable | Default | Notes |
+| -------- | ------- | ----- |
+| `KLISHTALASA_AI_ENABLED` | `false` | Master switch |
+| `GROQ_API_KEY`, `GROQ_MODEL` | unset, `openai/gpt-oss-120b` | Chat role only |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | unset, `gemini-3.8-flash` | Document role only |
+| `KLISHTALASA_AI_TIMEOUT_SECONDS` | `60` | Per request |
+| `KLISHTALASA_AI_MAX_RETRIES` | `2` | Timeouts, network errors, 5xx, 429 only |
+| `KLISHTALASA_SOURCES_DIR` | `./data/sources` | Uploaded files; never a static/public path |
+| `KLISHTALASA_MAX_UPLOAD_BYTES` | `10485760` | 10 MB |
+| `KLISHTALASA_PROCESSING_STALE_SECONDS` | `300` | After this, `processing` counts as interrupted |
+
+Each key is also accepted with the project prefix (`KLISHTALASA_GROQ_API_KEY`
+etc.). Model ids are configuration, never business logic. Provider base URLs
+are fixed in code, so there is no user-controlled URL and no SSRF surface. Each
+adapter receives only its own key and **there is no fallback between providers**:
+a missing Groq key is an error even when a Gemini key exists, and vice versa.
+Keys are `SecretStr`, are sent in headers only (never URLs), and never appear in
+responses, logs, errors or `repr`. Retries are bounded; `Retry-After` is honoured
+only up to 5 s, otherwise the 429 is returned to the client with that header.
+Whether the configured accounts and quotas actually work is **not** verified by
+the test suite (it mocks all providers) and needs a separately authorized
+integration test.
+
+##### Error codes (existing envelope)
+
+| HTTP | `error.code` | When |
+| ---- | ------------ | ---- |
+| 503 | `AI_DISABLED` | AI is disabled and the operation needs a provider |
+| 503 | `AI_PROVIDER_NOT_CONFIGURED` | Role's key missing. Message names the variable, never a value |
+| 502 | `AI_PROVIDER_AUTH_FAILED` | Provider rejected the key |
+| 429 | `AI_RATE_LIMITED` | Provider 429; `Retry-After` header when known |
+| 504 | `AI_PROVIDER_TIMEOUT` | Provider did not answer in time |
+| 502 | `AI_PROVIDER_UNAVAILABLE` | Provider 5xx or network failure |
+| 502 | `AI_INVALID_RESPONSE` | Malformed or schema-violating model output (rejected, never executed) |
+| 502 | `AI_PROVIDER_REJECTED_INPUT` | Provider refused an input (appears as a source failure) |
+| 409 | `SOURCE_NOT_READY` | A selected source is not `ready`; `details` lists each one |
+| 409 | `CONFLICT` | Concurrent message write; retry |
+| 413 | `PAYLOAD_TOO_LARGE` | Upload over the limit |
+| 422 | `VALIDATION_ERROR` | Bad body/query, unsupported file type, unknown source id |
+| 400 | `INVALID_OPERATION` | Illegal state transition |
+
+Messages are fixed, client-safe text. Provider response bodies are never forwarded.
+
+##### AI disabled / unconfigured behavior
+
+| Operation | AI disabled | Key missing |
+| --------- | ----------- | ----------- |
+| `POST /conversations/{id}/messages`, `POST /recommendations/generate` | 503 `AI_DISABLED`, nothing persisted | 503 `AI_PROVIDER_NOT_CONFIGURED` (names `GROQ_API_KEY`) |
+| Upload PDF/PNG/JPEG | File accepted and stored; source becomes `failed` with `error_code` `AI_DISABLED`; retryable | `failed` with `AI_PROVIDER_NOT_CONFIGURED` (names `GEMINI_API_KEY`) |
+| Upload TXT | Processed locally, `ready` | same |
+| Every read/list/get, create conversation, delete source, recommendation decisions | Work normally | Work normally |
+| Goals, Activity Monitor, extension ingestion | Unchanged | Unchanged |
+
+##### Sources (documents)
+
+| Method | Path | Purpose |
+| ------ | ---- | ------- |
+| POST | `/api/v1/sources` | Upload (`multipart/form-data`: `file`, optional `title` ≤120). **201** new; **200** if identical content (SHA-256) already exists: the existing record is returned and nothing is reprocessed |
+| GET | `/api/v1/sources` | List (`status`, `limit` ≤100, `offset`), newest first |
+| GET | `/api/v1/sources/{id}` | Details and status |
+| POST | `/api/v1/sources/{id}/retry` | **202.** Explicit retry; only from `failed`, else 400 |
+| DELETE | `/api/v1/sources/{id}` | **204.** Removes file, chunks and FTS rows |
+
+Accepted types (decided from content bytes, never extension or client MIME):
+PDF, PNG, JPEG, and UTF-8 TXT. Anything else, an empty file, or a title over 120
+characters is 422; over the size limit is 413. DOCX is not supported. Files are
+stored as `<sources dir>/<uuid>.bin` with mode 0600; the user's filename is kept
+only as sanitized display text and never builds a path.
+
+Processing states (`status`):
+
+| State | Meaning |
+| ----- | ------- |
+| `pending` | Stored, waiting for the background task (or re-queued by retry) |
+| `processing` | A worker claimed it (atomic `pending → processing`; attempts + 1) |
+| `ready` | Text extracted, chunked and indexed; usable in conversations |
+| `failed` | Terminal until retried. `error_code` / `error_message` explain why |
+
+Processing runs as a FastAPI background task (no queue). TXT is processed
+locally with no provider. PDF and images go to the Document provider as inline
+data only (no provider-side file storage). Failure never deletes the stored
+file. `error_code` values: `AI_DISABLED`, `AI_PROVIDER_NOT_CONFIGURED`,
+`AI_PROVIDER_AUTH_FAILED`, `AI_RATE_LIMITED`, `AI_PROVIDER_TIMEOUT`,
+`AI_PROVIDER_UNAVAILABLE`, `AI_INVALID_RESPONSE`, `AI_PROVIDER_REJECTED_INPUT`
+(the provider refused an otherwise valid upload), `NO_TEXT_EXTRACTED`,
+`STORAGE_ERROR`, `INTERNAL_ERROR`, `PROCESSING_INTERRUPTED`.
+
+Interrupted processing: a source in `processing` with no update for
+`KLISHTALASA_PROCESSING_STALE_SECONDS` (server restart or crash) is marked
+`failed` / `PROCESSING_INTERRUPTED` the next time sources are listed, read or
+retried, and can then be retried explicitly. A recent `processing` source cannot
+be retried (400). Deleting a source while it is processing is safe; the result
+is discarded.
+
+`SourceRead`: `id`, `title`, `original_filename`, `media_type`, `size_bytes`,
+`content_sha256`, `status`, `error_code?`, `error_message?`, `processing_attempts`,
+`page_count?`, `chunk_count`, `summary?`, `created_at`, `updated_at`, `processed_at?`.
+
+Retrieval: text is split on line boundaries into chunks of about 1,200
+characters (no overlap) and indexed in SQLite FTS5 (`unicode61`; no embeddings,
+no third key). `locator` is `page N` only when the provider reported a plausible
+page, `lines A-B` (computed locally) for TXT, otherwise `null`. Nothing is
+inferred. Limitation: the tokenizer splits on whitespace and punctuation, so
+languages written without spaces (Japanese, Chinese) match poorly.
+
+##### Conversations
+
+| Method | Path | Purpose |
+| ------ | ---- | ------- |
+| POST | `/api/v1/conversations` | Create (`{"title"?: str ≤120}`) → 201 |
+| GET | `/api/v1/conversations` | List, most recently active first |
+| GET | `/api/v1/conversations/{id}` | Details (`title` is `null` until the first message sets it) |
+| GET | `/api/v1/conversations/{id}/messages` | History, `seq` ascending (`limit` ≤200, `offset`) |
+| POST | `/api/v1/conversations/{id}/messages` | Send a message, receive the AI reply |
+
+There is one implicit owner (single-user app); no user id exists. Order is the
+per-conversation `seq`, unique per conversation.
+
+Send body (`extra` fields are rejected):
+
+``` json
+{
+  "content": "How should I split this week between algebra and Japanese?",
+  "source_ids": ["<source uuid>"],
+  "include_goals": true,
+  "activity_days": null,
+  "activity_domain_limit": 5
+}
+```
+
+* `content`: 1–8000 characters after trimming.
+* `source_ids` (max 10, default `[]`): **the only way documents are used.** Nothing
+  is retrieved from sources that are not listed; uploaded documents are never
+  included automatically.
+* `include_goals` (default `true`): active goals only, at most 20 (title,
+  description truncated to 300 characters, category, priority, status, target
+  date). The Goal model has no progress field, so none is sent.
+* `activity_days` (1–30, default `null`): `null` means **activity is not sent**.
+  When set, only the existing aggregate is sent: minutes per category and the
+  top `activity_domain_limit` (0–10) bare domains. No raw events, URLs, titles
+  or page content. The prompt states that foreground time is not proof of
+  attention, productivity or learning.
+
+Source selection rules:
+
+| Situation | Behavior |
+| --------- | -------- |
+| `source_ids` empty/omitted | No retrieval. `grounding: "general"` |
+| Unknown or deleted id | 422 `VALIDATION_ERROR`, detail names the id; nothing persisted |
+| Source `pending`/`processing`/`failed` | 409 `SOURCE_NOT_READY`, detail names id and status; nothing persisted |
+| Ready source, no matching excerpt | Request succeeds; the model is told no relevant excerpt exists; `grounding: "general"`, `source_chunks: 0` |
+| Source deleted after it was cited | Old messages keep their citation snapshot (title, locator) |
+
+Response **201**:
+
+``` json
+{
+  "data": {
+    "user_message": {"id": "uuid", "seq": 1, "role": "user", "content": "...", "created_at": "..."},
+    "assistant_message": {
+      "id": "uuid", "seq": 2, "role": "assistant", "content": "...",
+      "grounding": "documents",
+      "citations": [{"label": "S1", "source_id": "uuid", "source_title": "Algebra notes",
+                     "chunk_id": "uuid", "locator": "page 3"}],
+      "context_used": {"goals": 3, "activity_days": null, "source_chunks": 4},
+      "model": "openai/gpt-oss-120b",
+      "usage": {"prompt_tokens": 812, "completion_tokens": 190, "total_tokens": 1002, "reported_by": "provider"},
+      "created_at": "..."
+    }
+  }
+}
+```
+
+Grounded vs general: excerpts are passed as labelled `S1…Sn` blocks marked as
+untrusted data. A citation is returned only if the model cited a label that was
+actually supplied; any other label is dropped. `grounding` is `documents` when at
+least one valid citation exists and `general` otherwise (the system prompt
+requires the model to say when an answer is not grounded in the user's
+documents). `usage` is present only when the provider reported it
+(`reported_by: "provider"`); otherwise `null`. No token estimates are made.
+
+Atomicity: both messages are written in **one transaction, only after the
+provider succeeded**. Any provider error leaves the history untouched and the
+same message can simply be sent again. Context window: the last 12 messages,
+capped at 24,000 characters, plus the current message; no rolling summary.
+
+##### Recommendations
+
+Statuses: `pending`, `accepted`, `edited`, `rejected`, `expired`, and the
+approved `completed`. There is no `dismissed`. Kinds: `goal`, `schedule`,
+`policy`, `study`, `general`; the AI may generate only `goal`, `schedule`,
+`study` and `general`.
+
+| Method | Path | Purpose |
+| ------ | ---- | ------- |
+| POST | `/api/v1/recommendations/generate` | Ask the Chat role for up to 5 recommendations → **201**, all `pending` |
+| GET | `/api/v1/recommendations` | List (`status`, `kind`, `limit` ≤100, `offset`), newest first |
+| GET | `/api/v1/recommendations/{id}` | Details |
+| POST | `/api/v1/recommendations/{id}/decision` | `accepted` / `edited` / `rejected` |
+| POST | `/api/v1/recommendations/{id}/complete` | `accepted` or `edited` → `completed` |
+
+Generate body: `{"conversation_id"?: uuid, "focus"?: str ≤500, "activity_days": 1–30 (default 7), "activity_domain_limit": 0–10 (default 5), "include_goals": true, "source_ids": []}`.
+Unlike chat, generation sends the 7-day aggregate by default because activity is
+its purpose; it is the caller's explicit action to generate. Retrieval uses the
+focus text plus active goal titles, and only from the listed `source_ids`. If a
+`conversation_id` is given, its last six messages are included.
+
+Model output must match a strict schema (`kind`, `title` ≤120, `rationale` ≤1000,
+optional `payload` object ≤4000 JSON characters, no extra fields, ≤5 items). Any
+violation rejects the **whole** batch with 502 `AI_INVALID_RESPONSE` and saves
+nothing. A `payload` is stored and displayed only; it is never executed.
+
+`RecommendationRead`: `id`, `kind`, `title`, `rationale`, `payload?`, `status`,
+`evidence` (`goal_ids`, `activity_days`, `source_chunks[{label, source_id,
+chunk_id, locator}]`), `conversation_id?`, `model?`, `created_at`, `decided_at?`,
+`completed_at?`.
+
+Decision body: `{"decision": "accepted|edited|rejected", "title"?, "rationale"?, "edited_payload"?}`.
+`edited` needs at least one edit; edits with any other decision are 422.
+
+Transitions (anything else is 400 `INVALID_OPERATION`):
+
+| From | To |
+| ---- | -- |
+| `pending` | `accepted`, `edited`, `rejected` (via `/decision`) |
+| `accepted`, `edited` | `completed` (via `/complete`) |
+| `rejected`, `completed`, `expired` | none |
+
+`expired` exists but nothing sets it automatically in the MVP. **Accepting or
+completing a recommendation performs no backend action.** Goals, policies,
+restrictions and activity classifications are never changed by the AI or by a
+status change.
+
+##### Database changes and migration chain
+
+New tables only; nothing existing is altered. Chain: `0002 → ai01 → ai02 → ai03`.
+
+| Revision | Creates |
+| -------- | ------- |
+| `ai01` | `source_documents`, `document_chunks` (FK `ON DELETE CASCADE`), FTS5 table `document_chunks_fts` |
+| `ai02` | `conversations`, `conversation_messages` (FK `ON DELETE CASCADE`, `UNIQUE(conversation_id, seq)`) |
+| `ai03` | `recommendations` (`conversation_id` FK `ON DELETE SET NULL`) |
+
+See `docs/DATABASE.md`. Final ordering relative to other pending migrations is
+resolved at integration by changing `ai01`'s `down_revision`.
+
+##### Privacy and safety summary
+
+Sent to providers only: the user's message, selected excerpts, bounded goal
+fields and (on request) the aggregate activity summary, and for sources the file
+itself to the Document provider. Never sent: raw activity events, URLs, page
+content, credentials, other conversations. Uploaded documents are untrusted
+data, fenced in the prompt and unable to override system rules. Logs contain no
+keys, prompts, document text or message text.
+
+##### Not implemented yet (deferred)
+
+P1: `GET /ai/status`, explicit connection-test endpoints, usage tracking and
+dashboard. P2: UI-managed or encrypted credentials, embeddings, autonomous
+workspace actions, job orchestration. Also deferred: DOCX, automatic
+recommendation expiry, rolling conversation summaries, `/supervisor/evaluations`
+(M6). A future API Settings page can be built on a settings/status service that
+reports `configured` booleans only and never returns key material.
+
 ### Reports
 
   Method   Path                                   Purpose

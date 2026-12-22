@@ -6,16 +6,27 @@ from app.models.activity import (
     ActivitySource,
     ClassificationSource,
 )
+from app.models.conversation import Conversation, ConversationMessage
 from app.models.domain_override import DomainClassificationOverride
 from app.models.goal import Goal, GoalCategory, GoalStatus
+from app.models.recommendation import Recommendation, RecommendationKind, RecommendationStatus
+from app.models.source import DocumentChunk, SourceDocument, SourceStatus
 
 __all__ = [
     "ActivityCategory",
     "ActivityEvent",
     "ActivitySource",
     "ClassificationSource",
+    "Conversation",
+    "ConversationMessage",
     "DomainClassificationOverride",
+    "DocumentChunk",
     "Goal",
     "GoalCategory",
     "GoalStatus",
+    "Recommendation",
+    "RecommendationKind",
+    "RecommendationStatus",
+    "SourceDocument",
+    "SourceStatus",
 ]
