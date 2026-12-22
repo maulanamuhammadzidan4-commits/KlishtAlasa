@@ -6,6 +6,7 @@ import {
   LayoutDashboard,
   MessageSquare,
   Target,
+  Trophy,
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -25,6 +26,7 @@ const PRIMARY_NAV_ITEMS: NavItem[] = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
   { to: "/goals", label: "Goals", icon: Target },
   { to: "/activities", label: "Activity Monitor", icon: Activity },
+  { to: "/progress", label: "Progress Tracker", icon: Trophy },
   { to: "/schedule", label: "Schedule", icon: CalendarDays },
   { to: "/chat", label: "AI Supervisor", icon: MessageSquare },
 ];
