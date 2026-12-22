@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { MessageSquare, Plus } from "lucide-react";
 
 import {
@@ -26,6 +26,8 @@ import { useDocumentTitle } from "@/hooks/use-document-title";
 import { clampPageOffset } from "@/lib/pagination";
 import type { CreateConversationInput } from "@/types/chat";
 
+export const DEFAULT_ACTIVITY_CONTEXT_DAYS = 7;
+
 export function ChatPage() {
   useDocumentTitle("AI Supervisor");
 
@@ -35,6 +37,10 @@ export function ChatPage() {
   >(null);
   const [messagesOffset, setMessagesOffset] = useState(0);
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [activityDays, setActivityDays] = useState<number | null>(
+    DEFAULT_ACTIVITY_CONTEXT_DAYS,
+  );
+  const sendingInFlightRef = useRef(false);
 
   const conversationsParams = useMemo(
     () => ({
@@ -157,14 +163,20 @@ export function ChatPage() {
   }
 
   async function handleSendMessage(content: string): Promise<boolean> {
-    if (!selectedConversationId) {
+    if (!selectedConversationId || sendingInFlightRef.current) {
       return false;
     }
 
+    sendingInFlightRef.current = true;
     try {
+      const payload =
+        activityDays === null
+          ? { content }
+          : { content, activity_days: activityDays };
+
       const response = await sendMessageMutation.mutateAsync({
         conversationId: selectedConversationId,
-        payload: { content },
+        payload,
       });
 
       const assistantSeq = response.data.assistant_message.seq;
@@ -178,8 +190,18 @@ export function ChatPage() {
       return true;
     } catch {
       return false;
+    } finally {
+      sendingInFlightRef.current = false;
     }
   }
+
+  const isSendingToActive =
+    sendMessageMutation.isPending &&
+    sendMessageMutation.variables?.conversationId === selectedConversationId;
+  const activeSendError =
+    sendMessageMutation.variables?.conversationId === selectedConversationId
+      ? sendMessageMutation.error
+      : null;
 
   const activeTitle = activeConversation
     ? getConversationDisplayTitle(activeConversation)
@@ -286,6 +308,7 @@ export function ChatPage() {
               ) : (
                 <>
                   <ChatMessageList
+                    conversationId={selectedConversationId}
                     messages={messages}
                     total={totalMessages}
                     limit={DEFAULT_MESSAGES_LIMIT}
@@ -297,7 +320,7 @@ export function ChatPage() {
                     isFetching={messagesQuery.isFetching}
                     isError={messagesQuery.isError}
                     error={messagesQuery.error}
-                    isSending={sendMessageMutation.isPending}
+                    isSending={isSendingToActive}
                     onOffsetChange={setMessagesOffset}
                     onRetry={() => {
                       void messagesQuery.refetch();
@@ -305,8 +328,10 @@ export function ChatPage() {
                   />
                   <ChatComposer
                     key={selectedConversationId}
-                    isSending={sendMessageMutation.isPending}
-                    sendError={sendMessageMutation.error}
+                    isSending={isSendingToActive}
+                    sendError={activeSendError}
+                    activityDays={activityDays}
+                    onActivityDaysChange={setActivityDays}
                     onSend={handleSendMessage}
                     onDismissError={() => sendMessageMutation.reset()}
                   />

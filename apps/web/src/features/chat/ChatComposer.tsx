@@ -2,9 +2,12 @@ import { type FormEvent, type KeyboardEvent, useState } from "react";
 import { AlertCircle, AlertTriangle, Loader2, Send } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { MAX_MESSAGE_CONTENT_LENGTH } from "@/features/chat/api";
 import { describeChatError } from "@/features/chat/errors";
+import { ACTIVITY_CONTEXT_OPTIONS } from "@/features/chat/utils";
 import { ApiClientError } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 
@@ -12,6 +15,8 @@ export interface ChatComposerProps {
   disabled?: boolean;
   isSending: boolean;
   sendError: Error | null;
+  activityDays: number | null;
+  onActivityDaysChange: (days: number | null) => void;
   onSend: (content: string) => Promise<boolean>;
   onDismissError: () => void;
 }
@@ -20,6 +25,8 @@ export function ChatComposer({
   disabled = false,
   isSending,
   sendError,
+  activityDays,
+  onActivityDaysChange,
   onSend,
   onDismissError,
 }: ChatComposerProps) {
@@ -154,6 +161,43 @@ export function ChatComposer({
         </p>
       ) : null}
 
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Label
+            htmlFor="chat-activity-context"
+            className="text-[11px] font-medium text-muted-foreground"
+          >
+            Activity context
+          </Label>
+          <Select
+            id="chat-activity-context"
+            aria-describedby="chat-activity-context-note"
+            value={activityDays === null ? "" : String(activityDays)}
+            disabled={disabled || isSending}
+            onChange={(event) => {
+              const raw = event.target.value;
+              onActivityDaysChange(raw === "" ? null : Number(raw));
+            }}
+            className="h-7 w-32 text-[11px]"
+          >
+            {ACTIVITY_CONTEXT_OPTIONS.map((option) => (
+              <option key={option.value || "off"} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </Select>
+        </div>
+
+        <p
+          id="chat-activity-context-note"
+          className="text-[10px] text-muted-foreground"
+        >
+          {activityDays === null
+            ? "Activity summary is not sent to the AI provider."
+            : `Sends aggregated ${activityDays}-day summary (categories & top domains only; no raw events, URLs, or titles).`}
+        </p>
+      </div>
+
       <Textarea
         aria-label="Message"
         value={draft}
@@ -172,7 +216,7 @@ export function ChatComposer({
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-[10px] text-muted-foreground">
-          Enter to send · Shift+Enter for newline · Activity data is not sent by
+          Enter to send · Shift+Enter for newline · Active goals included by
           default
         </p>
 

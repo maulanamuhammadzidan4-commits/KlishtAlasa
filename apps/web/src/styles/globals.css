@@ -98,6 +98,21 @@
   --radius-lg: calc(var(--radius) + 2px);
 }
 
+@keyframes chat-message-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.chat-message-enter {
+  animation: chat-message-enter 180ms ease-out both;
+}
+
 @layer base {
   * {
     @apply border-border;

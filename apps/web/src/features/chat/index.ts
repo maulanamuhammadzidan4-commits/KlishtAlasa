@@ -10,7 +10,9 @@ export {
   sendMessage,
 } from "./api";
 export { ChatComposer } from "./ChatComposer";
+export { ChatMarkdown } from "./ChatMarkdown";
 export { ChatMessageList } from "./ChatMessageList";
+export { ACTIVITY_CONTEXT_OPTIONS, safeUrlTransform } from "./utils";
 export { ConversationListPanel } from "./ConversationListPanel";
 export { describeChatError } from "./errors";
 export { formatChatTimestamp, getConversationDisplayTitle } from "./format";

@@ -7,11 +7,15 @@ import {
   PaginationControls,
 } from "@/components/layout";
 import { Badge } from "@/components/ui/badge";
+import { ChatMarkdown } from "@/features/chat/ChatMarkdown";
 import { formatChatTimestamp } from "@/features/chat/format";
 import { cn } from "@/lib/utils";
 import type { ChatMessage, ContextUsed } from "@/types/chat";
 
+const NEAR_BOTTOM_THRESHOLD_PX = 96;
+
 export interface ChatMessageListProps {
+  conversationId: string;
   messages: ChatMessage[];
   total: number;
   limit: number;
@@ -33,9 +37,7 @@ function formatContextSummary(contextUsed: ContextUsed): string[] {
     );
   }
   if (contextUsed.activity_days !== null) {
-    parts.push(
-      `${contextUsed.activity_days}d activity summary`,
-    );
+    parts.push(`${contextUsed.activity_days}d activity summary`);
   }
   if (contextUsed.source_chunks > 0) {
     parts.push(
@@ -45,9 +47,16 @@ function formatContextSummary(contextUsed: ContextUsed): string[] {
   return parts;
 }
 
-function MessageItem({ message }: { message: ChatMessage }) {
+function MessageItem({
+  message,
+  animateEnter,
+}: {
+  message: ChatMessage;
+  animateEnter: boolean;
+}) {
   const isUser = message.role === "user";
-  const citations = !isUser && message.citations?.length ? message.citations : [];
+  const citations =
+    !isUser && message.citations?.length ? message.citations : [];
   const contextParts =
     !isUser && message.context_used
       ? formatContextSummary(message.context_used)
@@ -64,8 +73,9 @@ function MessageItem({ message }: { message: ChatMessage }) {
       data-role={message.role}
       aria-label={isUser ? "User message" : "Assistant message"}
       className={cn(
-        "flex flex-col gap-1.5",
+        "flex min-w-0 flex-col gap-1.5",
         isUser ? "items-end" : "items-start",
+        animateEnter && "chat-message-enter",
       )}
     >
       <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
@@ -88,13 +98,17 @@ function MessageItem({ message }: { message: ChatMessage }) {
 
       <div
         className={cn(
-          "max-w-[85%] rounded-lg px-3.5 py-2.5 text-xs leading-relaxed shadow-2xs sm:max-w-[78%]",
+          "min-w-0 max-w-[85%] overflow-hidden rounded-lg px-3.5 py-2.5 text-xs leading-relaxed shadow-2xs sm:max-w-[78%]",
           isUser
             ? "bg-primary text-primary-foreground"
             : "border bg-card text-card-foreground",
         )}
       >
-        <p className="whitespace-pre-wrap break-words">{message.content}</p>
+        {isUser ? (
+          <p className="whitespace-pre-wrap break-words">{message.content}</p>
+        ) : (
+          <ChatMarkdown content={message.content} />
+        )}
 
         {!isUser &&
         (message.model ||
@@ -164,7 +178,31 @@ function MessageItem({ message }: { message: ChatMessage }) {
   );
 }
 
+function PendingAssistantMessage() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="chat-message-enter flex min-w-0 flex-col items-start gap-1.5"
+    >
+      <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+        <Bot className="h-3 w-3" />
+        <span className="font-medium text-foreground">AI Supervisor</span>
+      </div>
+      <div className="flex items-center gap-2.5 rounded-lg border bg-card px-3.5 py-2.5 text-xs text-muted-foreground shadow-2xs">
+        <span className="flex items-center gap-1" aria-hidden="true">
+          <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground/70 [animation-delay:-0.3s] motion-reduce:animate-none" />
+          <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground/70 [animation-delay:-0.15s] motion-reduce:animate-none" />
+          <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground/70 motion-reduce:animate-none" />
+        </span>
+        <span>AI sedang memproses...</span>
+      </div>
+    </div>
+  );
+}
+
 export function ChatMessageList({
+  conversationId,
   messages,
   total,
   limit,
@@ -177,13 +215,56 @@ export function ChatMessageList({
   onOffsetChange,
   onRetry,
 }: ChatMessageListProps) {
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const isNearBottomRef = useRef(true);
+  const seenMessageIdsRef = useRef<Set<string>>(new Set());
+  const lastConversationIdRef = useRef<string>(conversationId);
+  const hasHydratedConversationRef = useRef(false);
+
+  // Reset tracking when switching conversations so initial load does not animate old history.
+  if (lastConversationIdRef.current !== conversationId) {
+    lastConversationIdRef.current = conversationId;
+    seenMessageIdsRef.current = new Set();
+    hasHydratedConversationRef.current = false;
+    isNearBottomRef.current = true;
+  }
+
+  const newMessageIds = new Set<string>();
+  if (hasHydratedConversationRef.current) {
+    for (const message of messages) {
+      if (!seenMessageIdsRef.current.has(message.id)) {
+        newMessageIds.add(message.id);
+      }
+    }
+  }
 
   useEffect(() => {
-    if (typeof bottomRef.current?.scrollIntoView === "function") {
-      bottomRef.current.scrollIntoView({ block: "end" });
+    if (!isLoading && !isError) {
+      hasHydratedConversationRef.current = true;
+      for (const message of messages) {
+        seenMessageIdsRef.current.add(message.id);
+      }
     }
-  }, [messages.length, isSending]);
+  }, [isError, isLoading, messages]);
+
+  useEffect(() => {
+    if (isSending || isNearBottomRef.current) {
+      if (typeof bottomRef.current?.scrollIntoView === "function") {
+        bottomRef.current.scrollIntoView({ block: "end" });
+      }
+    }
+  }, [conversationId, messages.length, isSending]);
+
+  function handleScroll() {
+    const container = scrollContainerRef.current;
+    if (!container) {
+      return;
+    }
+    const distanceFromBottom =
+      container.scrollHeight - container.scrollTop - container.clientHeight;
+    isNearBottomRef.current = distanceFromBottom <= NEAR_BOTTOM_THRESHOLD_PX;
+  }
 
   if (isLoading) {
     return (
@@ -224,8 +305,12 @@ export function ChatMessageList({
         </div>
       ) : null}
 
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-3.5">
-        {isFetching && messages.length > 0 ? (
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleScroll}
+        className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-3.5"
+      >
+        {isFetching && messages.length > 0 && !isSending ? (
           <div
             className="flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground"
             aria-live="polite"
@@ -244,19 +329,15 @@ export function ChatMessageList({
           />
         ) : (
           messages.map((message) => (
-            <MessageItem key={message.id} message={message} />
+            <MessageItem
+              key={message.id}
+              message={message}
+              animateEnter={newMessageIds.has(message.id)}
+            />
           ))
         )}
 
-        {isSending ? (
-          <div
-            aria-live="polite"
-            className="flex items-center gap-2 self-start rounded-lg border bg-card px-3.5 py-2.5 text-xs text-muted-foreground"
-          >
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            <span>Waiting for AI Supervisor reply…</span>
-          </div>
-        ) : null}
+        {isSending ? <PendingAssistantMessage /> : null}
 
         <div ref={bottomRef} />
       </div>

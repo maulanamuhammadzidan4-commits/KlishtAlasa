@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { appRoutes } from "@/app/router";
 import { ThemeProvider } from "@/app/theme-provider";
+import { ChatMarkdown } from "@/features/chat/ChatMarkdown";
 import { describeChatError } from "@/features/chat/errors";
+import { safeUrlTransform } from "@/features/chat/utils";
 import { ApiClientError } from "@/lib/api-client";
 import type { ChatMessage, Conversation } from "@/types/chat";
 
@@ -393,6 +395,7 @@ describe("AI Supervisor Chat UI", () => {
       ) {
         expect(JSON.parse(String(init?.body))).toEqual({
           content: "Line 1\nLine 2",
+          activity_days: 7,
         });
         return new Promise<Response>((resolve) => {
           resolveSend = resolve;
@@ -408,6 +411,12 @@ describe("AI Supervisor Chat UI", () => {
     );
     await screen.findByText("No messages yet");
 
+    const contextSelect = screen.getByLabelText("Activity context");
+    expect(contextSelect).toHaveValue("7");
+    expect(
+      screen.getByText(/aggregated 7-day summary/i),
+    ).toBeInTheDocument();
+
     const textarea = screen.getByLabelText("Message");
     fireEvent.change(textarea, { target: { value: "Line 1" } });
     fireEvent.keyDown(textarea, { key: "Enter", shiftKey: true });
@@ -417,10 +426,17 @@ describe("AI Supervisor Chat UI", () => {
 
     fireEvent.change(textarea, { target: { value: "Line 1\nLine 2" } });
     fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    // Synchronous rapid duplicate submit before React re-renders must be ignored.
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
 
     expect(
-      await screen.findByText("Waiting for AI Supervisor reply…"),
+      await screen.findByText("AI sedang memproses..."),
     ).toBeInTheDocument();
+    // Clicking the disabled Sending button while pending must also be ignored.
+    fireEvent.click(screen.getByRole("button", { name: /Sending/ }));
+    expect(
+      fetchMock.mock.calls.filter(([, init]) => init?.method === "POST"),
+    ).toHaveLength(1);
 
     sent = true;
     resolveSend(
@@ -436,7 +452,367 @@ describe("AI Supervisor Chat UI", () => {
     );
 
     expect(await screen.findByText(ASSISTANT_MSG.content)).toBeInTheDocument();
+    expect(
+      screen.queryByText("AI sedang memproses..."),
+    ).not.toBeInTheDocument();
     expect(textarea).toHaveValue("");
+  });
+
+  it("supports Off, 14-day, and 30-day activity context selections and reflects backend context metadata", async () => {
+    const sentBodies: Array<Record<string, unknown>> = [];
+    let history: ChatMessage[] = [];
+
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url.endsWith("/conversations?limit=50&offset=0") && method === "GET") {
+        return jsonResponse({
+          data: [CONV_1],
+          meta: { limit: 50, offset: 0, total: 1 },
+        });
+      }
+      if (url.endsWith(`/conversations/${CONV_1.id}`) && method === "GET") {
+        return jsonResponse({ data: CONV_1 });
+      }
+      if (
+        url.endsWith(`/conversations/${CONV_1.id}/messages?limit=100&offset=0`) &&
+        method === "GET"
+      ) {
+        return jsonResponse({
+          data: history,
+          meta: { limit: 100, offset: 0, total: history.length },
+        });
+      }
+      if (
+        url.endsWith(`/conversations/${CONV_1.id}/messages`) &&
+        method === "POST"
+      ) {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        sentBodies.push(body);
+        const turn = sentBodies.length;
+        const userMsg: ChatMessage = {
+          id: `u-${turn}`,
+          seq: turn * 2 - 1,
+          role: "user",
+          content: String(body.content),
+          created_at: "2026-12-22T09:10:00Z",
+        };
+        const assistantMsg: ChatMessage = {
+          id: `a-${turn}`,
+          seq: turn * 2,
+          role: "assistant",
+          content: `Reply ${turn}`,
+          created_at: "2026-12-22T09:10:02Z",
+          grounding: "general",
+          citations: [],
+          context_used: {
+            goals: 1,
+            activity_days:
+              typeof body.activity_days === "number" ? body.activity_days : null,
+            source_chunks: 0,
+          },
+          model: "openai/gpt-oss-120b",
+          usage: null,
+        };
+        history = [...history, userMsg, assistantMsg];
+        return jsonResponse(
+          {
+            data: {
+              user_message: userMsg,
+              assistant_message: assistantMsg,
+            },
+          },
+          201,
+        );
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+
+    renderChatRoute();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Week 3 algebra plan/ }),
+    );
+    await screen.findByText("No messages yet");
+
+    const select = screen.getByLabelText("Activity context");
+    const textarea = screen.getByLabelText("Message");
+
+    // Switch to Off -> activity_days omitted.
+    fireEvent.change(select, { target: { value: "" } });
+    expect(
+      screen.getByText("Activity summary is not sent to the AI provider."),
+    ).toBeInTheDocument();
+    fireEvent.change(textarea, { target: { value: "No activity please" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByText("Reply 1");
+
+    // Switch to 14 days -> persists for subsequent messages until changed.
+    fireEvent.change(select, { target: { value: "14" } });
+    fireEvent.change(textarea, { target: { value: "14 day check" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByText("Reply 2");
+
+    fireEvent.change(textarea, { target: { value: "Follow up still 14 days" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByText("Reply 3");
+
+    // Switch to 30 days.
+    fireEvent.change(select, { target: { value: "30" } });
+    fireEvent.change(textarea, { target: { value: "30 day review" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByText("Reply 4");
+
+    expect(sentBodies).toEqual([
+      { content: "No activity please" },
+      { content: "14 day check", activity_days: 14 },
+      { content: "Follow up still 14 days", activity_days: 14 },
+      { content: "30 day review", activity_days: 30 },
+    ]);
+
+    expect(
+      screen.getByText("Context: 1 active goal"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByText("Context: 1 active goal, 14d activity summary"),
+    ).toHaveLength(2);
+    expect(
+      screen.getByText("Context: 1 active goal, 30d activity summary"),
+    ).toBeInTheDocument();
+  });
+
+  it("hides the pending indicator on failure and when switching conversations", async () => {
+    let resolveFirst!: (response: Response) => void;
+
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url.endsWith("/conversations?limit=50&offset=0") && method === "GET") {
+        return jsonResponse({
+          data: [CONV_1, CONV_UNTITLED],
+          meta: { limit: 50, offset: 0, total: 2 },
+        });
+      }
+      if (url.endsWith(`/conversations/${CONV_1.id}`) && method === "GET") {
+        return jsonResponse({ data: CONV_1 });
+      }
+      if (
+        url.endsWith(`/conversations/${CONV_UNTITLED.id}`) &&
+        method === "GET"
+      ) {
+        return jsonResponse({ data: CONV_UNTITLED });
+      }
+      if (
+        url.endsWith(`/conversations/${CONV_1.id}/messages?limit=100&offset=0`) &&
+        method === "GET"
+      ) {
+        return jsonResponse({
+          data: [],
+          meta: { limit: 100, offset: 0, total: 0 },
+        });
+      }
+      if (
+        url.endsWith(
+          `/conversations/${CONV_UNTITLED.id}/messages?limit=100&offset=0`,
+        ) &&
+        method === "GET"
+      ) {
+        return jsonResponse({
+          data: [],
+          meta: { limit: 100, offset: 0, total: 0 },
+        });
+      }
+      if (
+        url.endsWith(`/conversations/${CONV_1.id}/messages`) &&
+        method === "POST"
+      ) {
+        return new Promise<Response>((resolve) => {
+          resolveFirst = resolve;
+        });
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+
+    renderChatRoute();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Week 3 algebra plan/ }),
+    );
+    await screen.findByText("No messages yet");
+
+    fireEvent.change(screen.getByLabelText("Message"), {
+      target: { value: "Will fail" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(
+      await screen.findByText("AI sedang memproses..."),
+    ).toBeInTheDocument();
+
+    // Switching conversations must not leak the pending indicator into the new thread.
+    fireEvent.click(
+      screen.getByRole("button", { name: /Untitled conversation/ }),
+    );
+    await screen.findByText("No messages yet");
+    expect(
+      screen.queryByText("AI sedang memproses..."),
+    ).not.toBeInTheDocument();
+
+    // Switching back and failing clears the indicator cleanly.
+    fireEvent.click(
+      screen.getByRole("button", { name: /Week 3 algebra plan/ }),
+    );
+    resolveFirst(
+      jsonResponse(
+        {
+          error: {
+            code: "AI_PROVIDER_TIMEOUT",
+            message: "The AI provider did not respond in time.",
+          },
+        },
+        504,
+      ),
+    );
+    await waitFor(() => {
+      expect(
+        screen.queryByText("AI sedang memproses..."),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  it("renders assistant Markdown safely (headings, lists, tables, code blocks, safe links) and keeps user messages plain text", async () => {
+    const markdownAssistant: ChatMessage = {
+      id: "md-1",
+      seq: 2,
+      role: "assistant",
+      content: [
+        "# Weekly Summary",
+        "",
+        "Focus on **math** and *kanji*.",
+        "",
+        "> Stay consistent every day.",
+        "",
+        "- Item A",
+        "- Item B",
+        "",
+        "1. First",
+        "2. Second",
+        "",
+        "| Category | Minutes |",
+        "| --- | --- |",
+        "| Learning | 75 |",
+        "",
+        "Use `pomodoro` blocks:",
+        "",
+        "```ts",
+        "const session = 25;",
+        "```",
+        "",
+        "[Safe link](https://example.com) and [Unsafe link](javascript:alert(1))",
+        "",
+        '<script>window.__xss = true;</script><img src="x" onerror="alert(1)" />',
+      ].join("\n"),
+      created_at: "2026-12-22T09:15:00Z",
+      grounding: "general",
+      citations: [],
+      context_used: { goals: 1, activity_days: 7, source_chunks: 0 },
+      model: "openai/gpt-oss-120b",
+      usage: null,
+    };
+    const plainUser: ChatMessage = {
+      id: "u-plain",
+      seq: 1,
+      role: "user",
+      content: "# Not a heading **literal**",
+      created_at: "2026-12-22T09:14:55Z",
+    };
+
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url.endsWith("/conversations?limit=50&offset=0") && method === "GET") {
+        return jsonResponse({
+          data: [CONV_1],
+          meta: { limit: 50, offset: 0, total: 1 },
+        });
+      }
+      if (url.endsWith(`/conversations/${CONV_1.id}`) && method === "GET") {
+        return jsonResponse({ data: CONV_1 });
+      }
+      if (
+        url.endsWith(`/conversations/${CONV_1.id}/messages?limit=100&offset=0`) &&
+        method === "GET"
+      ) {
+        return jsonResponse({
+          data: [plainUser, markdownAssistant],
+          meta: { limit: 100, offset: 0, total: 2 },
+        });
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+
+    renderChatRoute();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Week 3 algebra plan/ }),
+    );
+
+    const userArticle = await screen.findByRole("article", {
+      name: "User message",
+    });
+    expect(
+      within(userArticle).getByText("# Not a heading **literal**"),
+    ).toBeInTheDocument();
+    expect(within(userArticle).queryByRole("heading")).not.toBeInTheDocument();
+
+    const assistantArticle = await screen.findByRole("article", {
+      name: "Assistant message",
+    });
+    expect(
+      within(assistantArticle).getByRole("heading", { name: "Weekly Summary" }),
+    ).toBeInTheDocument();
+    expect(
+      within(assistantArticle).getByText("math").tagName,
+    ).toBe("STRONG");
+    expect(
+      within(assistantArticle).getByText("kanji").tagName,
+    ).toBe("EM");
+    expect(
+      within(assistantArticle).getByText("Stay consistent every day."),
+    ).toBeInTheDocument();
+    expect(within(assistantArticle).getByText("Item A")).toBeInTheDocument();
+    expect(within(assistantArticle).getByText("First")).toBeInTheDocument();
+    expect(within(assistantArticle).getByRole("table")).toBeInTheDocument();
+    expect(within(assistantArticle).getByText("Learning")).toBeInTheDocument();
+    expect(within(assistantArticle).getByText("75")).toBeInTheDocument();
+    expect(within(assistantArticle).getByText("pomodoro").tagName).toBe("CODE");
+    expect(
+      within(assistantArticle).getByText("const session = 25;").tagName,
+    ).toBe("CODE");
+
+    const safeLink = within(assistantArticle).getByRole("link", {
+      name: "Safe link",
+    });
+    expect(safeLink).toHaveAttribute("href", "https://example.com/");
+    expect(safeLink).toHaveAttribute("target", "_blank");
+    expect(safeLink).toHaveAttribute("rel", "noopener noreferrer");
+
+    expect(
+      within(assistantArticle).queryByRole("link", { name: "Unsafe link" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(assistantArticle).getByText("Unsafe link"),
+    ).toBeInTheDocument();
+
+    // Raw HTML is never executed or mounted as DOM elements.
+    expect(assistantArticle.querySelector("script")).toBeNull();
+    expect(assistantArticle.querySelector("img")).toBeNull();
+    expect((window as unknown as { __xss?: boolean }).__xss).toBeUndefined();
+    expect(
+      within(assistantArticle).getByText("Context: 1 active goal, 7d activity summary"),
+    ).toBeInTheDocument();
   });
 
   it("handles AI_DISABLED gracefully without inserting fake history or losing draft", async () => {
@@ -721,5 +1097,26 @@ describe("AI Supervisor Chat UI", () => {
       expect(result.title).toBe(item.expectedTitle);
       expect(result.retryable).toBe(item.retryable);
     }
+  });
+
+  it("sanitizes unsafe link schemes in ChatMarkdown", () => {
+    expect(safeUrlTransform("https://example.com/guide")).toBe(
+      "https://example.com/guide",
+    );
+    expect(safeUrlTransform("mailto:test@example.com")).toBe(
+      "mailto:test@example.com",
+    );
+    expect(safeUrlTransform("#section")).toBe("#section");
+    expect(safeUrlTransform("javascript:alert(1)")).toBe("");
+    expect(safeUrlTransform("data:text/html,<script>alert(1)</script>")).toBe(
+      "",
+    );
+    expect(safeUrlTransform("vbscript:msgbox(1)")).toBe("");
+
+    const { container } = render(
+      <ChatMarkdown content="[data](data:text/html,hi)" />,
+    );
+    expect(container.querySelector("a")).toBeNull();
+    expect(screen.getByText("data")).toBeInTheDocument();
   });
 });
