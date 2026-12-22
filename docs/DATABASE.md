@@ -82,12 +82,42 @@ activity data are still undecided (no delete endpoint exists).
 
 ### achievements
 
-`id`, `goal_id?`, `task_id?`, `category`, `title`, `description?`,
-`quantity?`, `unit?`, `score?`, `score_max?`, `achieved_at`,
-`created_at`.
+**Status: FINAL design (M4), migration `pt01` (down_revision `ai03`).**
+
+`id`, `goal_id?`, `category`, `title`, `description?`, `quantity?`, `unit?`,
+`score?`, `score_max?`, `achieved_at`, `created_at`, `updated_at`.
 
 Manual achievements capture completed work/results; they are not
-automatically proof of mastery.
+automatically proof of mastery, and no column links them to activity events.
+
+| Column | Type | Notes |
+| ------ | ---- | ----- |
+| `id` | String(36) PK | UUID string |
+| `goal_id` | String(36) NULL | FK to `goals.id`, `ON DELETE SET NULL` (deleting a goal must not erase evidence, section 7). Indexed |
+| `category` | String(20) NOT NULL | CHECK in the five goal categories |
+| `title` | String(120) NOT NULL | CHECK length 1--120 |
+| `description` | Text NULL | at most 2000 characters (validated in the schema); empty input is stored as NULL |
+| `quantity` | Float NULL | IEEE double. CHECK `quantity > 0`; upper bound 1e9 enforced in the schema |
+| `unit` | String(30) NULL | CHECK length 1--30 |
+| `score`, `score_max` | Float NULL | IEEE double. CHECK `score >= 0`, `score_max > 0`, `score <= score_max`; upper bound 1e9 in the schema |
+| `achieved_at` | UTCDateTime NOT NULL | stored naive UTC, returned aware UTC |
+| `created_at`, `updated_at` | UTCDateTime NOT NULL | server time |
+
+Pair CHECKs: `(quantity IS NULL) = (unit IS NULL)` and
+`(score IS NULL) = (score_max IS NULL)`. Indexes: `ix_achievements_achieved_at`,
+`ix_achievements_category_achieved_at`, `ix_achievements_goal_id`.
+
+Time rules are **not** database constraints: "`achieved_at` not in the future
+(5 minutes of skew allowed)" and "not before 2000-01-01" depend on the current
+time or are policy, so they are enforced only in the application layer. No CHECK
+uses the current time. Other application-layer rules: category-independent
+association with a goal, rejection of archived goals for new links, and the
+1e9 numeric upper bounds.
+
+Deviations from the logical baseline: no `task_id` (the `tasks` table is
+documented above but not implemented, so there is nothing to reference; a
+nullable `task_id` FK can be added by a later migration), and `updated_at` is
+added because achievements can be edited.
 
 ### learning_topics
 
