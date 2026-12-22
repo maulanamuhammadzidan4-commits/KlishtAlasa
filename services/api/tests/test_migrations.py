@@ -412,3 +412,126 @@ def test_ai03_downgrade_chain(db_path):
     assert alembic(db_path, "upgrade", "head").returncode == 0
     assert alembic(db_path, "downgrade", "ai02").returncode == 0
     assert "recommendations" not in tables(db_path) and "conversations" in tables(db_path)
+
+
+# ---------- M4 Progress Tracker: achievements (pt01) ----------
+
+def test_migration_chain_has_single_head_pt01_after_ai03():
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    cfg = Config(str(API_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(API_ROOT / "alembic"))
+    script = ScriptDirectory.from_config(cfg)
+    assert script.get_heads() == ["pt01"]
+    chain = [r.revision for r in script.walk_revisions()]
+    assert chain == ["pt01", "ai03", "ai02", "ai01", "0003", "0002", "0001"]
+
+
+def test_pt01_upgrade_preserves_existing_data_and_downgrade_is_clean(db_path):
+    assert alembic(db_path, "upgrade", "ai03").returncode == 0
+    ts = "2026-12-22 09:00:00"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO goals (id, title, category, priority, status, created_at, updated_at) "
+            "VALUES ('g1', 't', 'english', 2, 'active', ?, ?)", (ts, ts))
+        conn.execute(
+            "INSERT INTO conversations (id, created_at, updated_at) VALUES ('c1', ?, ?)", (ts, ts))
+    assert "achievements" not in tables(db_path)
+    result = alembic(db_path, "upgrade", "head")
+    assert result.returncode == 0, result.stderr
+    assert "achievements" in tables(db_path)
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("SELECT count(*) FROM goals").fetchone()[0] == 1
+        assert conn.execute("SELECT count(*) FROM conversations").fetchone()[0] == 1
+        conn.execute(
+            "INSERT INTO achievements (id, goal_id, category, title, achieved_at, created_at, updated_at) "
+            "VALUES ('a1', 'g1', 'english', 't', ?, ?, ?)", (ts, ts, ts))
+    assert alembic(db_path, "downgrade", "ai03").returncode == 0
+    t = tables(db_path)
+    assert "achievements" not in t and {"goals", "recommendations", "source_documents"} <= t
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("SELECT count(*) FROM goals").fetchone()[0] == 1
+
+
+def test_achievement_constraints_and_goal_set_null_enforced(db_path):
+    assert alembic(db_path, "upgrade", "head").returncode == 0
+    ts = "2026-12-22 09:00:00"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute(
+            "INSERT INTO goals (id, title, category, priority, status, created_at, updated_at) "
+            "VALUES ('g1', 't', 'english', 2, 'active', ?, ?)", (ts, ts))
+
+        def ach(id, **kw):
+            row = dict(id=id, goal_id=None, category="mathematics", title="t", quantity=None, unit=None,
+                       score=None, score_max=None, achieved_at=ts, created_at=ts, updated_at=ts)
+            row.update(kw)
+            conn.execute(f"INSERT INTO achievements ({', '.join(row)}) VALUES ({', '.join('?' for _ in row)})",
+                         list(row.values()))
+
+        ach("ok1", goal_id="g1", quantity=5, unit="q", score=3, score_max=5)
+        ach("ok2")
+        bad_rows = [
+            dict(id="b1", category="history"), dict(id="b2", title=""), dict(id="b3", title="x" * 121),
+            dict(id="b4", quantity=0, unit="q"), dict(id="b5", quantity=-1, unit="q"),
+            dict(id="b6", quantity=1), dict(id="b7", unit="q"), dict(id="b8", quantity=1, unit=""),
+            dict(id="b9", score=-1, score_max=5), dict(id="b10", score=1), dict(id="b11", score_max=5),
+            dict(id="b12", score=6, score_max=5), dict(id="b13", score=0, score_max=0),
+            dict(id="b14", goal_id="missing"),
+        ]
+        for bad in bad_rows:
+            with pytest.raises(sqlite3.IntegrityError):
+                ach(**bad)
+        # Deleting a goal keeps the achievement and nulls the link.
+        conn.execute("DELETE FROM goals WHERE id='g1'")
+        assert conn.execute("SELECT goal_id FROM achievements WHERE id='ok1'").fetchone()[0] is None
+        assert conn.execute("SELECT count(*) FROM achievements").fetchone()[0] == 2
+
+
+def test_no_check_constraint_depends_on_current_time(db_path):
+    assert alembic(db_path, "upgrade", "head").returncode == 0
+    with sqlite3.connect(db_path) as conn:
+        ddl = conn.execute("SELECT sql FROM sqlite_master WHERE name='achievements'").fetchone()[0].lower()
+    for forbidden in ("current_timestamp", "current_date", "datetime('now'", "date('now'", "strftime", "'now'"):
+        assert forbidden not in ddl
+    # Time-relative rules are application-level: a far-future row is a valid DB row.
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO achievements (id, category, title, achieved_at, created_at, updated_at) "
+            "VALUES ('f', 'english', 't', '2099-01-01 00:00:00', '2026-01-01 00:00:00', '2026-01-01 00:00:00')")
+
+
+def test_achievements_persist_across_engine_restart(db_path):
+    from datetime import UTC, datetime
+
+    from sqlalchemy.orm import sessionmaker
+
+    from app.db.session import create_db_engine
+    from app.schemas.achievement import AchievementCreate
+    from app.services import achievements as service
+
+    assert alembic(db_path, "upgrade", "head").returncode == 0
+    url = f"sqlite:///{db_path}"
+
+    first = create_db_engine(url, False)
+    with sessionmaker(bind=first, expire_on_commit=False)() as db:
+        created = service.create_achievement(
+            db,
+            AchievementCreate.model_validate(
+                {"category": "japanese", "title": "Kanji set", "achieved_at": "2025-03-05T10:00:00Z",
+                 "quantity": 30, "unit": "kanji", "score": 27, "score_max": 30}),
+        )
+        achievement_id = created.id
+    first.dispose()  # simulate application shutdown
+
+    second = create_db_engine(url, False)  # simulate restart
+    with sessionmaker(bind=second, expire_on_commit=False)() as db:
+        row = service.get_achievement(db, achievement_id)
+        assert (row.title, row.quantity, row.unit, row.score, row.score_max) == ("Kanji set", 30.0, "kanji", 27.0, 30.0)
+        assert row.achieved_at == datetime(2025, 3, 5, 10, 0, tzinfo=UTC)
+        s = service.summarize(
+            db, start_at=datetime(2025, 3, 1, tzinfo=UTC), end_at=datetime(2025, 4, 1, tzinfo=UTC),
+            category=None, goal_id=None, bucket="none", timezone_name="UTC")
+        assert s.total_achievements == 1
+    second.dispose()
