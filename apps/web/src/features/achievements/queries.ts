@@ -17,6 +17,21 @@ import type {
 import { ApiClientError } from "@/lib/api-client";
 
 const deletedAchievementIds = new Set<string>();
+const MAX_DELETED_ACHIEVEMENT_IDS = 1000;
+
+function rememberDeletedAchievement(achievementId: string): void {
+  deletedAchievementIds.add(achievementId);
+  if (deletedAchievementIds.size > MAX_DELETED_ACHIEVEMENT_IDS) {
+    const oldestId = deletedAchievementIds.values().next().value;
+    if (oldestId) {
+      deletedAchievementIds.delete(oldestId);
+    }
+  }
+}
+
+function forgetDeletedAchievement(achievementId: string): void {
+  deletedAchievementIds.delete(achievementId);
+}
 
 export const achievementKeys = {
   all: ["achievements"] as const,
@@ -76,7 +91,7 @@ export function useCreateAchievementMutation() {
   return useMutation({
     mutationFn: (payload: CreateAchievementInput) => createAchievement(payload),
     onSuccess: (response) => {
-      deletedAchievementIds.delete(response.data.id);
+      forgetDeletedAchievement(response.data.id);
       queryClient.setQueryData(
         achievementKeys.detail(response.data.id),
         response,
@@ -103,7 +118,7 @@ export function useUpdateAchievementMutation() {
       payload: UpdateAchievementInput;
     }) => updateAchievement(achievementId, payload),
     onSuccess: (response, variables) => {
-      deletedAchievementIds.delete(variables.achievementId);
+      forgetDeletedAchievement(variables.achievementId);
       queryClient.setQueryData(
         achievementKeys.detail(variables.achievementId),
         response,
@@ -124,7 +139,7 @@ export function useDeleteAchievementMutation() {
   return useMutation({
     mutationFn: (achievementId: string) => deleteAchievement(achievementId),
     onSuccess: async (_data, achievementId) => {
-      deletedAchievementIds.add(achievementId);
+      rememberDeletedAchievement(achievementId);
       await queryClient.cancelQueries({
         queryKey: achievementKeys.detail(achievementId),
       });

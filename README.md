@@ -119,9 +119,10 @@ indicators. Automated test suites and manual end-to-end verification have been
 completed, including real AI responses. Production AI calls remain provider and
 user configuration dependent.
 
-Remaining roadmap work includes M4 Progress Tracker and manual achievements,
-M5 Policy & Restriction Engine, and M7 Weekly reports and end-to-end
-validation. M0 through M3 and the AI Supervisor integration checkpoint have
+M4 Progress Tracker and manual achievements are complete. Remaining roadmap
+work includes M5 Policy & Restriction Engine and M7 Weekly reports and
+end-to-end validation. M0 through M4 and the AI Supervisor integration
+checkpoint have
 implementation artifacts in this repository.
 
 ## License

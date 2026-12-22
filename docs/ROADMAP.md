@@ -89,6 +89,10 @@ falsely reported as healthy. - Browser-only scope is disclosed.
 
 ### M4 --- Progress Tracker and manual achievements
 
+**Status:** Completed. Manual achievement CRUD, period/category summaries,
+progress buckets, and live frontend/backend integration are implemented and
+validated with migration `pt01`.
+
 **Goal:** capture outcomes separately from time spent.\
 **Owners:** Claude (backend), Antigravity (UI).
 
@@ -159,7 +163,6 @@ works from goal creation to report export.
 
 ## Remaining MVP milestones
 
-- **M4:** implement the Progress Tracker and manual achievement workflows.
 - **M5:** implement the Policy & Restriction Engine with approval, pause,
   override, audit, and disclosure behavior.
 - **M7:** implement weekly reports, Markdown/JSON export, and the remaining
