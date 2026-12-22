@@ -603,6 +603,7 @@ describe("M4 Progress Tracker", () => {
 
   it("requires confirmation for permanent hard delete and handles 404 errors", async () => {
     let deleteAttempt = 0;
+    let detailGetAttempt = 0;
 
     fetchMock.mockImplementation(async (input, init) => {
       const url = String(input);
@@ -627,6 +628,7 @@ describe("M4 Progress Tracker", () => {
         url.endsWith(`/achievements/${SAMPLE_ACHIEVEMENT.id}`) &&
         method === "GET"
       ) {
+        detailGetAttempt += 1;
         return jsonResponse({ data: SAMPLE_ACHIEVEMENT });
       }
       if (
@@ -668,6 +670,7 @@ describe("M4 Progress Tracker", () => {
     expect(
       await screen.findByText("Select an achievement to inspect"),
     ).toBeInTheDocument();
+    expect(detailGetAttempt).toBe(1);
   });
 
   it("blocks summary request when custom range exceeds 366 days", async () => {

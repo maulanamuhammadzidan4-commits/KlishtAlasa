@@ -14,6 +14,9 @@ import type {
   CreateAchievementInput,
   UpdateAchievementInput,
 } from "@/types/achievements";
+import { ApiClientError } from "@/lib/api-client";
+
+const deletedAchievementIds = new Set<string>();
 
 export const achievementKeys = {
   all: ["achievements"] as const,
@@ -42,8 +45,17 @@ export function useAchievementsQuery(
 export function useAchievementQuery(achievementId: string | null) {
   return useQuery({
     queryKey: achievementKeys.detail(achievementId ?? ""),
-    queryFn: () => getAchievement(achievementId as string),
+    queryFn: () => {
+      if (achievementId && deletedAchievementIds.has(achievementId)) {
+        throw new ApiClientError(404, {
+          code: "NOT_FOUND",
+          message: "Achievement not found.",
+        });
+      }
+      return getAchievement(achievementId as string);
+    },
     enabled: Boolean(achievementId),
+    retry: false,
   });
 }
 
@@ -64,6 +76,7 @@ export function useCreateAchievementMutation() {
   return useMutation({
     mutationFn: (payload: CreateAchievementInput) => createAchievement(payload),
     onSuccess: (response) => {
+      deletedAchievementIds.delete(response.data.id);
       queryClient.setQueryData(
         achievementKeys.detail(response.data.id),
         response,
@@ -90,6 +103,7 @@ export function useUpdateAchievementMutation() {
       payload: UpdateAchievementInput;
     }) => updateAchievement(achievementId, payload),
     onSuccess: (response, variables) => {
+      deletedAchievementIds.delete(variables.achievementId);
       queryClient.setQueryData(
         achievementKeys.detail(variables.achievementId),
         response,
@@ -109,7 +123,11 @@ export function useDeleteAchievementMutation() {
 
   return useMutation({
     mutationFn: (achievementId: string) => deleteAchievement(achievementId),
-    onSuccess: (_data, achievementId) => {
+    onSuccess: async (_data, achievementId) => {
+      deletedAchievementIds.add(achievementId);
+      await queryClient.cancelQueries({
+        queryKey: achievementKeys.detail(achievementId),
+      });
       queryClient.removeQueries({
         queryKey: achievementKeys.detail(achievementId),
       });
