@@ -416,16 +416,16 @@ def test_ai03_downgrade_chain(db_path):
 
 # ---------- M4 Progress Tracker: achievements (pt01) ----------
 
-def test_migration_chain_has_single_head_pt01_after_ai03():
+def test_migration_chain_has_single_head_pl01_after_pt01():
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
     cfg = Config(str(API_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(API_ROOT / "alembic"))
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["pt01"]
+    assert script.get_heads() == ["pl01"]
     chain = [r.revision for r in script.walk_revisions()]
-    assert chain == ["pt01", "ai03", "ai02", "ai01", "0003", "0002", "0001"]
+    assert chain == ["pl01", "pt01", "ai03", "ai02", "ai01", "0003", "0002", "0001"]
 
 
 def test_pt01_upgrade_preserves_existing_data_and_downgrade_is_clean(db_path):
@@ -535,3 +535,45 @@ def test_achievements_persist_across_engine_restart(db_path):
             category=None, goal_id=None, bucket="none", timezone_name="UTC")
         assert s.total_achievements == 1
     second.dispose()
+
+
+# ---------- M5 Policy & Restriction Engine (pl01) ----------
+
+def test_pl01_upgrade_preserves_data_and_downgrade_is_clean(db_path):
+    assert alembic(db_path, "upgrade", "pt01").returncode == 0
+    ts = "2026-12-23 09:00:00"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO achievements (id, category, title, achieved_at, created_at, updated_at) "
+            "VALUES ('a1', 'english', 't', ?, ?, ?)", (ts, ts, ts))
+    assert alembic(db_path, "upgrade", "head").returncode == 0
+    assert {"policies", "audit_events"} <= tables(db_path)
+    assert alembic(db_path, "downgrade", "pt01").returncode == 0
+    assert not {"policies", "audit_events"} & tables(db_path)
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("SELECT count(*) FROM achievements").fetchone()[0] == 1
+    result = alembic(db_path, "upgrade", "head")
+    assert result.returncode == 0, result.stderr
+
+
+def test_policy_constraints_enforced(db_path):
+    assert alembic(db_path, "upgrade", "head").returncode == 0
+    ts = "2026-12-23 09:00:00"
+    with sqlite3.connect(db_path) as conn:
+
+        def insert(id, **kw):
+            row = dict(id=id, name="n", status="draft", rule_type="block_domains", rule_config="{}",
+                       rule_config_version=1, created_by="user", revision=1, approved_at=None,
+                       created_at=ts, updated_at=ts)
+            row.update(kw)
+            conn.execute(f"INSERT INTO policies ({', '.join(row)}) VALUES ({', '.join('?' for _ in row)})",
+                         list(row.values()))
+
+        insert("ok1")
+        insert("ok2", status="active", approved_at=ts)
+        for bad in (
+            dict(status="active"), dict(status="paused"), dict(approved_at=ts), dict(status="x"),
+            dict(rule_type="x"), dict(created_by="x"), dict(name=""), dict(revision=0),
+        ):
+            with pytest.raises(sqlite3.IntegrityError):
+                insert("bad", **bad)
