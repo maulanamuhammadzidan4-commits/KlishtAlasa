@@ -15,6 +15,7 @@ dependencies = [
     "pydantic>=2.7,<3.0",
     "pydantic-settings>=2.3,<3.0",
     "python-dotenv>=1.0,<2.0",  # explicit: Settings uses env_file=".env"
+    "idna>=3.7,<4.0",
     "httpx>=0.27,<1.0",  # AI provider adapters (runtime) and fastapi.testclient
     "python-multipart>=0.0.9",  # multipart source-document uploads
 ]

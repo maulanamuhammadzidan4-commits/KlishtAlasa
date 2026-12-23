@@ -72,6 +72,26 @@ def test_create_normalizes_and_starts_as_draft(client):
     assert ok(client.get(f"{URL}/{policy['id']}")) == policy
 
 
+def test_create_normalizes_idna2008_unicode_consistently(client):
+    policy = create(
+        client,
+        name="Unicode",
+        rule_config={
+            "domains": [
+                "faß.de",
+                "bücher.example",
+                "XN--BCHER-KVA.EXAMPLE",
+                "βόλος.example",
+            ]
+        },
+    )
+    assert policy["rule_config"]["domains"] == [
+        "xn--fa-hia.de",
+        "xn--bcher-kva.example",
+        "xn--nxasmm1c.example",
+    ]
+
+
 @pytest.mark.parametrize(
     "overrides",
     [
@@ -85,6 +105,7 @@ def test_create_normalizes_and_starts_as_draft(client):
         {"rule_config": {"domains": ["*.youtube.com"]}},
         {"rule_config": {"domains": ["localhost"]}},
         {"rule_config": {"domains": ["127.0.0.1"]}},
+        {"rule_config": {"domains": ["ex\u200dample.example"]}},
         {"rule_config": {"domains": ["a.com"], "extra": 1}},
         {"status": "active"},
         {"created_by": "ai"},

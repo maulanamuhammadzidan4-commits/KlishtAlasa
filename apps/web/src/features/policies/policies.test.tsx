@@ -169,11 +169,15 @@ describe("M5 final contract validation & overlap helpers", () => {
   });
 
   it("normalizes Unicode IDNs to punycode and detects Unicode/punycode duplicates", () => {
+    expect(normalizeDomainInput("  faß.de.  ")).toBe("xn--fa-hia.de");
     expect(normalizeDomainInput("  Bücher.Example.  ")).toBe(
       "xn--bcher-kva.example",
     );
     expect(normalizeDomainInput("XN--BCHER-KVA.EXAMPLE")).toBe(
       "xn--bcher-kva.example",
+    );
+    expect(normalizeDomainInput("βόλος.example")).toBe(
+      "xn--nxasmm1c.example",
     );
 
     const parsed = parseDomainsInput(

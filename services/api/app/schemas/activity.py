@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
+import idna
 from pydantic import (
     AwareDatetime,
     BaseModel,
@@ -37,10 +38,23 @@ def normalize_domain(value: Any) -> str:
     domain = value.strip().lower().removesuffix(".")
     if not domain:
         raise ValueError("Domain must not be empty.")
+    if any(token in domain for token in ("://", "/", "?", "#", "@", "*", ":")):
+        raise ValueError(
+            "Domain must be a bare hostname (e.g. example.org) with no scheme, port, path or query."
+        )
+    if any(character.isspace() for character in domain):
+        raise ValueError(
+            "Domain must be a bare hostname (e.g. example.org) with no scheme, port, path or query."
+        )
     if not domain.isascii():
         try:
-            domain = domain.encode("idna").decode("ascii")
-        except UnicodeError:
+            domain = idna.encode(
+                domain,
+                uts46=True,
+                std3_rules=True,
+                transitional=False,
+            ).decode("ascii")
+        except (idna.IDNAError, UnicodeError):
             raise ValueError("Domain is not a valid internationalized domain name.") from None
     if len(domain) > 253:
         raise ValueError("Domain is too long (max 253 characters).")
