@@ -5,6 +5,7 @@ import {
   CalendarDays,
   LayoutDashboard,
   MessageSquare,
+  Shield,
   Target,
   Trophy,
 } from "lucide-react";
@@ -27,6 +28,7 @@ const PRIMARY_NAV_ITEMS: NavItem[] = [
   { to: "/goals", label: "Goals", icon: Target },
   { to: "/activities", label: "Activity Monitor", icon: Activity },
   { to: "/progress", label: "Progress Tracker", icon: Trophy },
+  { to: "/policies", label: "Policies", icon: Shield },
   { to: "/schedule", label: "Schedule", icon: CalendarDays },
   { to: "/chat", label: "AI Supervisor", icon: MessageSquare },
 ];
