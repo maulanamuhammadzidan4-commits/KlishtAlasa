@@ -864,6 +864,10 @@ mastery.
 
 ### Policies and restriction engine
 
+**Implemented (M5 backend).** The binding contract (schemas, lifecycle,
+errors, limits and open decisions) is
+[`M5_POLICY_CONTRACT.md`](M5_POLICY_CONTRACT.md).
+
   ----------------------------------------------------------------------------------------
   Method                  Path                                     Purpose
   ----------------------- ---------------------------------------- -----------------------

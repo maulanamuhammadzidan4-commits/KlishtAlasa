@@ -149,6 +149,10 @@ proof of mastery.
 Only user-approved policies can be active. AI suggestions remain drafts.
 Validate and version `rule_config` on the backend.
 
+**Implemented (migration `pl01`, after `pt01`):** `policies` and `audit_events`.
+`schedule_config` is not implemented. See
+[`M5_POLICY_CONTRACT.md`](M5_POLICY_CONTRACT.md), section 7.
+
 ### recommendations
 
 `id`, `kind`, `title`, `rationale`, `payload?`, `status`, `created_at`,
