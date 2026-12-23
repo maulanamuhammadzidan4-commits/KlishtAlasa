@@ -6,7 +6,12 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints, field_validator
 
-from app.models.policy import PolicyCreator, PolicyRuleType, PolicyStatus
+from app.models.policy import (
+    OVERRIDE_DURATIONS,
+    PolicyCreator,
+    PolicyRuleType,
+    PolicyStatus,
+)
 from app.schemas.activity import normalize_domain
 
 MAX_DOMAINS = 100
@@ -60,6 +65,41 @@ class PolicyTransition(BaseModel):
     revision: Revision
 
 
+Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+class OverrideCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    revision: Revision
+    domain: str
+    reason: Reason
+    duration_minutes: StrictInt = Field(json_schema_extra={"enum": list(OVERRIDE_DURATIONS)})
+
+    @field_validator("domain")
+    @classmethod
+    def _domain(cls, value: str) -> str:
+        return normalize_domain(value)
+
+    @field_validator("duration_minutes")
+    @classmethod
+    def _duration(cls, value: int) -> int:
+        if value not in OVERRIDE_DURATIONS:
+            raise ValueError("duration_minutes must be 5, 15 or 30.")
+        return value
+
+
+class OverrideRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    domain: str
+    reason: str
+    duration_minutes: int
+    created_at: datetime
+    expires_at: datetime
+
+
 class PolicyRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -75,6 +115,15 @@ class PolicyRead(BaseModel):
     approved_at: datetime | None
     created_at: datetime
     updated_at: datetime
+    active_overrides: list[OverrideRead]
+
+
+class ExtensionException(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    domain: str
+    expires_at: datetime
 
 
 class ExtensionPolicy(BaseModel):
@@ -86,6 +135,7 @@ class ExtensionPolicy(BaseModel):
     rule_type: PolicyRuleType
     rule_config_version: int
     rule_config: BlockDomainsConfig
+    exceptions: list[ExtensionException]
 
 
 class ExtensionPolicySet(BaseModel):

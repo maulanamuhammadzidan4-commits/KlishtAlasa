@@ -11,6 +11,7 @@ from app.models.policy import PolicyStatus
 from app.schemas.common import DataResponse, ErrorResponse, ListResponse, PageMeta
 from app.schemas.policy import (
     ExtensionPolicySet,
+    OverrideCreate,
     PolicyCreate,
     PolicyRead,
     PolicyTransition,
@@ -44,8 +45,23 @@ _CHANGE = {
 router = APIRouter(prefix="/policies", tags=["policies"])
 
 
-def _data(row) -> DataResponse[PolicyRead]:
-    return DataResponse[PolicyRead](data=PolicyRead.model_validate(row))
+def _reads(db: Session, rows: list) -> list[PolicyRead]:
+    overrides = service.live_overrides(db, [row.id for row in rows])
+    columns = [name for name in PolicyRead.model_fields if name != "active_overrides"]
+    return [
+        PolicyRead.model_validate(
+            {
+                **{name: getattr(row, name) for name in columns},
+                "active_overrides": overrides[row.id],
+            },
+            from_attributes=True,
+        )
+        for row in rows
+    ]
+
+
+def _data(db: Session, row) -> DataResponse[PolicyRead]:
+    return DataResponse[PolicyRead](data=_reads(db, [row])[0])
 
 
 @router.get("", response_model=ListResponse[PolicyRead], responses=_INVALID)
@@ -59,7 +75,7 @@ def list_policies(
         db, status=status.value if status else None, limit=limit, offset=offset
     )
     return ListResponse[PolicyRead](
-        data=[PolicyRead.model_validate(p) for p in items],
+        data=_reads(db, items),
         meta=PageMeta(limit=limit, offset=offset, total=total),
     )
 
@@ -72,24 +88,24 @@ def list_policies(
     responses=_INVALID,
 )
 def create_policy(payload: PolicyCreate, db: DbSession) -> DataResponse[PolicyRead]:
-    return _data(service.create_policy(db, payload))
+    return _data(db, service.create_policy(db, payload))
 
 
 @router.get("/{policy_id}", response_model=DataResponse[PolicyRead], responses=_ITEM)
 def get_policy(policy_id: UUID, db: DbSession) -> DataResponse[PolicyRead]:
-    return _data(service.get_policy(db, policy_id))
+    return _data(db, service.get_policy(db, policy_id))
 
 
 @router.patch(
     "/{policy_id}", response_model=DataResponse[PolicyRead], dependencies=[JsonOnly], responses=_CHANGE
 )
 def update_policy(policy_id: UUID, payload: PolicyUpdate, db: DbSession) -> DataResponse[PolicyRead]:
-    return _data(service.update_policy(db, policy_id, payload))
+    return _data(db, service.update_policy(db, policy_id, payload))
 
 
 def _add_transition(action: str) -> None:
     def endpoint(policy_id: UUID, payload: PolicyTransition, db: DbSession):
-        return _data(service.transition_policy(db, policy_id, action, payload.revision))
+        return _data(db, service.transition_policy(db, policy_id, action, payload.revision))
 
     router.add_api_route(
         f"/{{policy_id}}/{action}",
@@ -104,6 +120,33 @@ def _add_transition(action: str) -> None:
 
 for _action in service.TRANSITIONS:
     _add_transition(_action)
+
+
+@router.post(
+    "/{policy_id}/overrides",
+    response_model=DataResponse[PolicyRead],
+    status_code=201,
+    dependencies=[JsonOnly],
+    responses=_CHANGE,
+)
+def create_override(
+    policy_id: UUID, payload: OverrideCreate, db: DbSession
+) -> DataResponse[PolicyRead]:
+    return _data(db, service.create_override(db, policy_id, payload))
+
+
+@router.post(
+    "/{policy_id}/overrides/{override_id}/end",
+    response_model=DataResponse[PolicyRead],
+    dependencies=[JsonOnly],
+    responses=_CHANGE,
+)
+def end_override(
+    policy_id: UUID, override_id: UUID, payload: PolicyTransition, db: DbSession
+) -> DataResponse[PolicyRead]:
+    return _data(
+        db, service.end_override(db, policy_id, override_id, payload.revision)
+    )
 
 
 extension_router = APIRouter(prefix="/extension", tags=["extension"])

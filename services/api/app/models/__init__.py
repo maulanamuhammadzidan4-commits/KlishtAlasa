@@ -14,6 +14,7 @@ from app.models.policy import (
     AuditEvent,
     Policy,
     PolicyCreator,
+    PolicyOverride,
     PolicyRuleType,
     PolicyStatus,
 )
@@ -36,6 +37,7 @@ __all__ = [
     "GoalStatus",
     "Policy",
     "PolicyCreator",
+    "PolicyOverride",
     "PolicyRuleType",
     "PolicyStatus",
     "Recommendation",

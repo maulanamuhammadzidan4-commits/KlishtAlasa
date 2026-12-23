@@ -4,7 +4,7 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import uuid4
 
-from sqlalchemy import JSON, CheckConstraint, Index, Integer, String, Text
+from sqlalchemy import JSON, CheckConstraint, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -55,6 +55,34 @@ class Policy(Base):
     approved_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utcnow)
+
+
+OVERRIDE_DURATIONS = (5, 15, 30)
+
+
+class PolicyOverride(Base):
+    """Temporary exception for one domain within one policy. Rows are never deleted."""
+
+    __tablename__ = "policy_overrides"
+    __table_args__ = (
+        CheckConstraint("duration_minutes IN (5, 15, 30)", name="duration_valid"),
+        CheckConstraint("length(domain) BETWEEN 1 AND 253", name="domain_length"),
+        CheckConstraint("length(reason) BETWEEN 1 AND 500", name="reason_length"),
+        CheckConstraint("expires_at > created_at", name="expiry_after_creation"),
+        CheckConstraint("ended_at IS NULL OR ended_at >= created_at", name="end_after_creation"),
+        Index("ix_policy_overrides_policy_id_expires_at", "policy_id", "expires_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    policy_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("policies.id", ondelete="RESTRICT"), nullable=False
+    )
+    domain: Mapped[str] = mapped_column(String(253), nullable=False)
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    duration_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
+    ended_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
 
 class AuditEvent(Base):
