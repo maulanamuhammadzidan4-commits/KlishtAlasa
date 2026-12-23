@@ -7,6 +7,7 @@ from app.api import (
     domain_overrides,
     goals,
     health,
+    policies,
     recommendations,
     sources,
 )
@@ -21,3 +22,5 @@ api_router.include_router(sources.router)
 api_router.include_router(conversations.router)
 api_router.include_router(recommendations.router)
 api_router.include_router(achievements.router)
+api_router.include_router(policies.router)
+api_router.include_router(policies.extension_router)
