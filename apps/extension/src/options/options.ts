@@ -80,6 +80,14 @@ async function renderHealth(): Promise<void> {
     issues.append(li);
   }
   const rows: [string, string][] = [
+    ["Policy cache", health.policy?.synced ? "synchronized" : "not synchronized"],
+    ["Policy sync status", health.policy?.cacheWriteFailed
+      ? "CACHE WRITE FAILED — backend rules are active in memory"
+      : health.policy?.stale
+        ? "STALE — last cache is still enforced"
+        : "current"],
+    ["Last successful policy sync", health.policy?.lastSyncAtMs ? new Date(health.policy.lastSyncAtMs).toISOString() : "never"],
+    ["Active policies in cache", String(health.policy?.activePolicies ?? 0)],
     ["Events waiting for delivery", health.pendingEvents === null ? "unknown" : String(health.pendingEvents)],
     ["Events held in memory only", String(health.tracker.unpersistedEvents)],
     ["Tracking paused", health.tracker.paused ? "YES" : "no"],

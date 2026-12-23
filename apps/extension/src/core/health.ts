@@ -9,6 +9,7 @@
 import type { DeliveryState } from "./delivery";
 import { QUEUE_WARN_EVENTS } from "./queue";
 import type { TrackerHealth } from "./tracker";
+import type { PolicyHealth } from "./policy";
 
 export type HealthLevel = "ok" | "warning" | "error";
 
@@ -23,6 +24,7 @@ export interface HealthInput {
   quotaBytes: number | null;
   /** Error from reading storage while collecting this report. */
   storageReadError: string | null;
+  policy?: PolicyHealth;
 }
 
 export interface HealthReport extends HealthInput {
@@ -38,6 +40,13 @@ export function assessHealth(input: HealthInput): HealthReport {
   const errors: string[] = [];
   const warnings: string[] = [];
   const { tracker } = input;
+
+  if (input.policy?.stale) {
+    warnings.push(input.policy.message ?? "Policy synchronization failed.");
+  }
+  if (input.policy?.cacheWriteFailed) {
+    warnings.push(input.policy.message ?? "The policy cache could not be saved.");
+  }
 
   if (tracker.paused) {
     errors.push(

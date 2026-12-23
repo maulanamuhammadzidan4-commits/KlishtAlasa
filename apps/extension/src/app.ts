@@ -11,12 +11,16 @@ import { createBadge } from "./browser/badge";
 import { createSessionMarker } from "./browser/session";
 import { createLocalStore } from "./browser/storage";
 import { SETTINGS_KEY } from "./core/config";
+import { loadSettings } from "./core/config";
+import { PolicyService } from "./core/policy";
+import { domainFromUrl } from "./core/domain";
 import { DeliveryService, type FlushReport } from "./core/delivery";
 import { assessHealth, type HealthReport } from "./core/health";
 import { createLogger, describeError, type LogSink } from "./core/log";
 import { CORRUPT_PREFIX, DEAD_PREFIX, EVENT_PREFIX } from "./core/queue";
 import { ForegroundTracker } from "./core/tracker";
 import type { Clock } from "./core/types";
+import type { Settings } from "./core/types";
 
 export const TICK_ALARM = "klishtalasa-tick";
 export const TICK_PERIOD_MINUTES = 1;
@@ -62,8 +66,18 @@ export function createApp(options: AppOptions) {
   };
   const log = createLogger({ secrets: () => secrets, sink: options.sink });
 
+  const policy = new PolicyService(store, clock, options.fetchFn ?? ((input, init) => fetch(input, init)));
+  const foreground = createForegroundSource(api);
+  const enforcedForeground = {
+    getForegroundUrl: async (): Promise<string | null> => {
+      const url = await foreground.getForegroundUrl();
+      await policy.ready();
+      const host = domainFromUrl(url);
+      return host && policy.isBlocked(host) ? null : url;
+    },
+  };
   const tracker = new ForegroundTracker({
-    source: createForegroundSource(api),
+    source: enforcedForeground,
     session: createSessionMarker(api),
     store,
     clock,
@@ -78,7 +92,6 @@ export function createApp(options: AppOptions) {
     log,
     random: options.random,
   });
-
   const schedule = options.schedule ?? ((fn: () => void, ms: number): void => void setTimeout(fn, ms));
 
   const guarded = async (label: string, work: () => Promise<unknown>): Promise<void> => {
@@ -93,6 +106,7 @@ export function createApp(options: AppOptions) {
   const tick = (): Promise<void> =>
     guarded("tick", async () => {
       await refreshSecrets();
+      await policy.sync(await loadSettings(store));
       await tracker.trigger("heartbeat");
       await delivery.flush();
       await collectHealth(true); // full storage scan once a minute
@@ -141,7 +155,7 @@ export function createApp(options: AppOptions) {
     } catch {
       state = null;
     }
-    const report = assessHealth({ tracker: tracker.getHealth(), delivery: state, ...scan });
+    const report = assessHealth({ tracker: tracker.getHealth(), delivery: state, policy: policy.getHealth(), ...scan });
     badge.show(report.level, report.issues[0] ?? "");
     return report;
   };
@@ -162,7 +176,10 @@ export function createApp(options: AppOptions) {
   const handleMessage = async (message: RuntimeMessage): Promise<FlushReport | HealthReport | null> => {
     await refreshSecrets();
     if (message.type === "get-health") return collectHealth(true);
-    if (message.type === "settings-changed") await delivery.resetBackoff();
+    if (message.type === "settings-changed") {
+      await policy.sync(await loadSettings(store));
+      await delivery.resetBackoff();
+    }
     if (message.type === "flush-now" || message.type === "settings-changed") {
       const report = await delivery.flush({ force: true });
       await collectHealth(true);
@@ -222,13 +239,14 @@ export function createApp(options: AppOptions) {
     void tracker.trigger("wake");
     void ensureAlarm();
     void refreshSecrets();
+    void loadSettings(store).then((settings: Settings | null) => policy.sync(settings));
     if (!polling) {
       polling = true;
       pollLoop();
     }
   }
 
-  return { tracker, delivery, store, log, start, tick, pollOnce, handleMessage, refreshSecrets, collectHealth };
+  return { tracker, delivery, policy, store, log, start, tick, pollOnce, handleMessage, refreshSecrets, collectHealth };
 }
 
 export type App = ReturnType<typeof createApp>;

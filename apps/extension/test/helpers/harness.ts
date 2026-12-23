@@ -37,6 +37,7 @@ export function setup(
     fetchFn?: typeof fetch;
     apiBase?: string;
     token?: string;
+    policyHandler?: FetchHandler;
   } = {},
 ) {
   const clock = options.clock ?? new FakeClock();
@@ -47,6 +48,23 @@ export function setup(
   let ids = options.idStart ?? 0;
 
   const recordingFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith("/extension/policies")) {
+      if (!options.policyHandler) return json(200, {
+        data: {
+          generated_at: new Date(clock.now()).toISOString(),
+          snapshot: "0".repeat(64),
+          policies: [],
+          blocked_domains: [],
+        },
+      });
+      const rec: Recorded = {
+        url,
+        init: init ?? {},
+        body: { events: [] },
+      };
+      return options.policyHandler(rec, 0);
+    }
     const rec: Recorded = {
       url: String(input),
       init: init ?? {},

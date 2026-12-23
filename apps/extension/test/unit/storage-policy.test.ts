@@ -142,8 +142,9 @@ describe("storage failures are explicit and lose nothing", () => {
     expect(new Set(events.map((e) => e.event_id)).size).toBe(3);
     for (let i = 1; i < events.length; i++) expect(ms(events[i]!.started_at)).toBeGreaterThanOrEqual(ms(events[i - 1]!.ended_at));
     const ok = await health(t);
-    expect(ok.level).toBe("ok");
-    expect(t.browser.badge.text).toBe(""); // badge cleared after recovery
+    expect(ok.level).toBe("warning");
+    expect(ok.issues.join(" ")).toMatch(/policy/i);
+    expect(t.browser.badge.text).toBe("!"); // policy settings remain unavailable, so a warning stays visible
     expect(windowId).toBeGreaterThan(0);
   });
 
@@ -169,7 +170,8 @@ describe("storage failures are explicit and lose nothing", () => {
     await t.settle();
     const domains = evt(t.browser).map((e) => e.domain).sort();
     expect(domains).toEqual(["a.example.org", "b.example.net", "c.example.com", "d.example.io"]);
-    expect((await health(t)).level).toBe("ok");
+    expect((await health(t)).level).toBe("warning");
+    expect((await health(t)).issues.join(" ")).toMatch(/policy/i);
   });
 
   it("pauses tracking (does NOT drop events) when the in-memory backlog is full, and resumes afterwards", async () => {
@@ -269,7 +271,8 @@ describe("storage failures are explicit and lose nothing", () => {
     t.browser.blur();
     await t.settle();
     expect(evt(t.browser).map(dur)).toEqual([10_000]);
-    expect((await health(t)).level).toBe("ok");
+    expect((await health(t)).level).toBe("warning");
+    expect((await health(t)).issues.join(" ")).toMatch(/policy/i);
   });
 });
 
@@ -315,7 +318,7 @@ describe("badge and options entry point", () => {
     expect(t.browser.optionsOpened).toBe(1);
     const reply = (await t.browser.api.runtime.sendMessage({ type: "get-health" })) as { ok: boolean; health: { level: string } };
     expect(reply.ok).toBe(true);
-    expect(reply.health.level).toBe("ok");
+    expect(reply.health.level).toBe("warning");
     await t.browser.fireAlarm(TICK_ALARM);
   });
 });
