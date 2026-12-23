@@ -1,13 +1,14 @@
 import {
   OVERRIDE_DURATION_OPTIONS,
   POLICY_RULE_TYPES,
-  type CreatePolicyDraftInput,
+  type CreatePolicyInput,
+  type CreatePolicyOverrideInput,
   type OverrideDurationMinutes,
+  type PolicyOverride,
   type PolicyRecord,
   type PolicyRuleType,
-  type ProvisionalCreateOverrideInput,
   type UpdatePolicyInput,
-} from "@/features/policies/provisional-contract";
+} from "@/types/policies";
 
 export const MAX_POLICY_NAME_LENGTH = 120;
 export const MAX_POLICY_DESCRIPTION_LENGTH = 2000;
@@ -83,6 +84,114 @@ export function isValidDomain(domain: string): boolean {
   return true;
 }
 
+/**
+ * Matches backend `is_blocked`: a host is covered when it equals a rule
+ * domain or is a subdomain of it. A parent of a rule domain is not covered.
+ */
+export function isDomainCoveredBy(
+  host: string,
+  domains: readonly string[],
+): boolean {
+  return domains.some(
+    (domain) => host === domain || host.endsWith(`.${domain}`),
+  );
+}
+
+/**
+ * Per docs/M5_POLICY_CONTRACT.md §4: an override is live while `now < expires_at`.
+ * At `expires_at` exactly, it is expired.
+ */
+export function isOverrideLive(
+  override: Pick<PolicyOverride, "expires_at">,
+  nowMs: number = Date.now(),
+): boolean {
+  const expiresMs = Date.parse(override.expires_at);
+  return Number.isFinite(expiresMs) && nowMs < expiresMs;
+}
+
+export function getNextOverrideExpiryMs(
+  overrides: readonly PolicyOverride[],
+  nowMs: number = Date.now(),
+): number | null {
+  let soonest: number | null = null;
+  for (const override of overrides) {
+    const expiresMs = Date.parse(override.expires_at);
+    if (!Number.isFinite(expiresMs)) {
+      continue;
+    }
+    if (expiresMs <= nowMs) {
+      return expiresMs;
+    }
+    if (soonest === null || expiresMs < soonest) {
+      soonest = expiresMs;
+    }
+  }
+  return soonest;
+}
+
+export interface PolicyDomainOverlap {
+  policy: PolicyRecord;
+  /**
+   * - `blocking`: other active policy covers `domain` and has no live override for it.
+   * - `overridden`: other active policy covers `domain` but currently has a live override covering it.
+   * - `subdomain`: other active policy covers one or more subdomains of `domain`.
+   */
+  kind: "blocking" | "overridden" | "subdomain";
+  matchingOverrideExpiresAt?: string;
+  subdomains?: string[];
+}
+
+export function findOverlappingActivePolicies(
+  policyId: string,
+  targetDomain: string,
+  activePolicies: readonly PolicyRecord[],
+  nowMs: number = Date.now(),
+): PolicyDomainOverlap[] {
+  const normalized = normalizeDomainInput(targetDomain);
+  if (!isValidDomain(normalized)) {
+    return [];
+  }
+
+  const overlaps: PolicyDomainOverlap[] = [];
+
+  for (const other of activePolicies) {
+    if (other.id === policyId || other.status !== "active") {
+      continue;
+    }
+
+    if (isDomainCoveredBy(normalized, other.rule_config.domains)) {
+      const coveringOverride = other.active_overrides.find(
+        (item) =>
+          isOverrideLive(item, nowMs) &&
+          isDomainCoveredBy(normalized, [item.domain]),
+      );
+      if (coveringOverride) {
+        overlaps.push({
+          policy: other,
+          kind: "overridden",
+          matchingOverrideExpiresAt: coveringOverride.expires_at,
+        });
+      } else {
+        overlaps.push({ policy: other, kind: "blocking" });
+      }
+      continue;
+    }
+
+    const coveredSubdomains = other.rule_config.domains.filter((domain) =>
+      domain.endsWith(`.${normalized}`),
+    );
+    if (coveredSubdomains.length > 0) {
+      overlaps.push({
+        policy: other,
+        kind: "subdomain",
+        subdomains: coveredSubdomains,
+      });
+    }
+  }
+
+  return overlaps;
+}
+
 export interface ParsedDomainsResult {
   domains: string[];
   invalidEntries: string[];
@@ -144,7 +253,7 @@ export function validatePolicyForm(
   options: { mode: "create" } | { mode: "edit"; initialPolicy: PolicyRecord },
 ): {
   errors: PolicyFormErrors;
-  createPayload?: CreatePolicyDraftInput;
+  createPayload?: CreatePolicyInput;
   updatePayload?: UpdatePolicyInput;
 } {
   const errors: PolicyFormErrors = {};
@@ -222,16 +331,23 @@ export function validatePolicyForm(
 
 export function validateOverrideForm(
   values: OverrideFormValues,
-  allowedDomains: string[],
+  policyDomains: readonly string[],
+  revision: number,
 ): {
   errors: OverrideFormErrors;
-  payload?: ProvisionalCreateOverrideInput;
+  payload?: CreatePolicyOverrideInput;
 } {
   const errors: OverrideFormErrors = {};
 
   const normalizedDomain = normalizeDomainInput(values.domain);
-  if (!normalizedDomain || !allowedDomains.includes(normalizedDomain)) {
-    errors.domain = "Select one domain from this policy.";
+  if (!normalizedDomain) {
+    errors.domain = "Enter or select a domain covered by this policy.";
+  } else if (!isValidDomain(normalizedDomain)) {
+    errors.domain =
+      "Enter a valid bare domain name without schemes, ports, paths, wildcards, or IP addresses.";
+  } else if (!isDomainCoveredBy(normalizedDomain, policyDomains)) {
+    errors.domain =
+      "Domain must match or be a subdomain of a domain blocked by this policy.";
   }
 
   const trimmedReason = values.reason.trim();
@@ -243,6 +359,7 @@ export function validateOverrideForm(
 
   const parsedDuration = Number(values.durationMinutes);
   if (
+    !Number.isInteger(parsedDuration) ||
     !OVERRIDE_DURATION_OPTIONS.includes(
       parsedDuration as OverrideDurationMinutes,
     )
@@ -257,6 +374,7 @@ export function validateOverrideForm(
   return {
     errors,
     payload: {
+      revision,
       domain: normalizedDomain,
       reason: trimmedReason,
       duration_minutes: parsedDuration as OverrideDurationMinutes,

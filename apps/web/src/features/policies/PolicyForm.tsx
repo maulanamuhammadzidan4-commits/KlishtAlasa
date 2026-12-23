@@ -10,12 +10,6 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { POLICY_RULE_TYPE_LABELS } from "@/features/policies/labels";
 import {
-  POLICY_RULE_TYPES,
-  type CreatePolicyDraftInput,
-  type PolicyRecord,
-  type UpdatePolicyInput,
-} from "@/features/policies/provisional-contract";
-import {
   doesEditChangeRule,
   MAX_POLICY_DESCRIPTION_LENGTH,
   MAX_POLICY_DOMAINS,
@@ -26,13 +20,19 @@ import {
   type PolicyFormValues,
 } from "@/features/policies/validation";
 import { ApiClientError } from "@/lib/api-client";
+import {
+  POLICY_RULE_TYPES,
+  type CreatePolicyInput,
+  type PolicyRecord,
+  type UpdatePolicyInput,
+} from "@/types/policies";
 
 export interface PolicyFormProps {
   mode: "create" | "edit";
   initialPolicy?: PolicyRecord;
   isSubmitting: boolean;
   submitError: Error | null;
-  onCreate: (payload: CreatePolicyDraftInput) => Promise<void>;
+  onCreate: (payload: CreatePolicyInput) => Promise<void>;
   onUpdate: (policyId: string, payload: UpdatePolicyInput) => Promise<void>;
   onReloadPolicy?: (policyId: string) => Promise<void>;
   onCancel: () => void;
@@ -126,6 +126,8 @@ export function PolicyForm({
     }
   }
 
+  const liveOverrideCount = initialPolicy?.active_overrides.length ?? 0;
+
   return (
     <form onSubmit={handleSubmit} className="space-y-3" noValidate>
       {isConflict && initialPolicy && onReloadPolicy ? (
@@ -135,8 +137,8 @@ export function PolicyForm({
         >
           <p className="font-medium">Revision conflict (409)</p>
           <p className="text-[11px]">
-            This policy was changed since revision {initialPolicy.revision}.
-            Reload the latest version to review it before saving again.
+            {submitError.message ||
+              `This policy was changed since revision ${initialPolicy.revision}. Reload the latest version before saving again.`}
           </p>
           <Button
             type="button"
@@ -309,6 +311,9 @@ export function PolicyForm({
             policy returns it to <strong>Draft</strong>, clears its approval
             timestamp, and stops offering it to the browser extension until you
             approve it again.
+            {liveOverrideCount > 0
+              ? ` Its ${liveOverrideCount} active ${liveOverrideCount === 1 ? "override" : "overrides"} will also end and will not be revived on re-approval.`
+              : ""}
           </span>
         </div>
       ) : isEditingApprovedMetadataOnly ? (
@@ -316,7 +321,8 @@ export function PolicyForm({
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>
             Editing only the name or description keeps this policy{" "}
-            <strong>{initialPolicy.status}</strong> and preserves its approval.
+            <strong>{initialPolicy.status}</strong> and preserves its approval
+            {liveOverrideCount > 0 ? " and active overrides" : ""}.
           </span>
         </div>
       ) : (

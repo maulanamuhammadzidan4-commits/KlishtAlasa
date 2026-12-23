@@ -1,4 +1,4 @@
-import { Loader2, Plus, Shield, Sparkles } from "lucide-react";
+import { Clock, Loader2, Plus, Shield, Sparkles } from "lucide-react";
 
 import {
   EmptyPanelState,
@@ -15,12 +15,12 @@ import {
   POLICY_RULE_TYPE_LABELS,
   POLICY_STATUS_LABELS,
 } from "@/features/policies/labels";
+import { cn } from "@/lib/utils";
 import {
   POLICY_STATUSES,
   type PolicyRecord,
   type PolicyStatus,
-} from "@/features/policies/provisional-contract";
-import { cn } from "@/lib/utils";
+} from "@/types/policies";
 
 export interface PolicyListPanelProps {
   policies: PolicyRecord[];
@@ -29,7 +29,6 @@ export interface PolicyListPanelProps {
   offset: number;
   selectedPolicyId: string | null;
   statusFilter: PolicyStatus | "";
-  contractPending: boolean;
   isLoading: boolean;
   isFetching: boolean;
   isError: boolean;
@@ -49,7 +48,6 @@ export function PolicyListPanel({
   offset,
   selectedPolicyId,
   statusFilter,
-  contractPending,
   isLoading,
   isFetching,
   isError,
@@ -114,18 +112,14 @@ export function PolicyListPanel({
           <EmptyPanelState
             icon={<Shield className="h-5 w-5" />}
             title={
-              contractPending
-                ? "No policies loaded (awaiting final backend contract)"
-                : hasFilters
-                  ? "No policies match the selected status"
-                  : "No policies created yet"
+              hasFilters
+                ? "No policies match the selected status"
+                : "No policies created yet"
             }
             description={
-              contractPending
-                ? "Live requests remain disabled while the backend finalizes the override contract. Open New Draft Policy to inspect validation and workflow copy."
-                : hasFilters
-                  ? "Change or clear the status filter to see other policies."
-                  : "Create a draft policy to define blocked domains. Drafts are never enforced until explicitly approved."
+              hasFilters
+                ? "Change or clear the status filter to see other policies."
+                : "Create a draft policy to define blocked domains. Drafts are never enforced until explicitly approved."
             }
           />
           <div className="flex justify-center">
@@ -145,6 +139,7 @@ export function PolicyListPanel({
             {policies.map((policy) => {
               const isSelected = policy.id === selectedPolicyId;
               const isActive = policy.status === "active";
+              const overrideCount = policy.active_overrides.length;
 
               return (
                 <li key={policy.id}>
@@ -168,12 +163,25 @@ export function PolicyListPanel({
                           <Badge variant={isActive ? "default" : "outline"}>
                             {POLICY_STATUS_LABELS[policy.status]}
                           </Badge>
-                          <Badge variant="muted" className="font-mono text-[10px]">
+                          <Badge
+                            variant="muted"
+                            className="font-mono text-[10px]"
+                          >
                             rev {policy.revision}
                           </Badge>
                           <Badge variant="secondary">
                             {POLICY_RULE_TYPE_LABELS[policy.rule_type]}
                           </Badge>
+                          {overrideCount > 0 ? (
+                            <Badge
+                              variant="outline"
+                              className="gap-1 border-warning-border bg-warning-surface text-warning-foreground"
+                            >
+                              <Clock className="h-3 w-3" />
+                              {overrideCount}{" "}
+                              {overrideCount === 1 ? "override" : "overrides"}
+                            </Badge>
+                          ) : null}
                           {policy.created_by === "ai" ? (
                             <Badge variant="outline" className="gap-1">
                               <Sparkles className="h-3 w-3" />

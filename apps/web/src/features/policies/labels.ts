@@ -3,7 +3,7 @@ import type {
   PolicyRecord,
   PolicyRuleType,
   PolicyStatus,
-} from "@/features/policies/provisional-contract";
+} from "@/types/policies";
 
 export const POLICY_STATUS_LABELS: Record<PolicyStatus, string> = {
   draft: "Draft",
@@ -28,7 +28,7 @@ export const OUT_OF_SCOPE_GAMES = [
 ] as const;
 
 /**
- * Per docs/M5_POLICY_CONTRACT.md §9:
+ * Per docs/M5_POLICY_CONTRACT.md §10:
  * - `draft` must be labelled "Not enforced".
  * - `active` means approved and offered to the extension, NOT proof of browser enforcement.
  */

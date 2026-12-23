@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, Shield } from "lucide-react";
 
@@ -11,27 +11,32 @@ import { Button } from "@/components/ui/button";
 import {
   BrowserLimitsDisclosure,
   DEFAULT_POLICIES_LIMIT,
-  policyKeys,
-  PolicyContractBanner,
+  getPolicy,
+  PolicyDeliveryBanner,
   PolicyDetailPanel,
   PolicyForm,
+  policyKeys,
   PolicyListPanel,
   PolicySummaryPanel,
+  useActivePoliciesForOverlapQuery,
   useApprovePolicyMutation,
-  useCreatePolicyDraftMutation,
-  useCreateProvisionalOverrideMutation,
+  useCreatePolicyMutation,
+  useCreatePolicyOverrideMutation,
+  useEndPolicyOverrideMutation,
   usePausePolicyMutation,
   usePoliciesQuery,
-  usePolicyDataSource,
   useResumePolicyMutation,
   useUpdatePolicyMutation,
-  type CreatePolicyDraftInput,
-  type PolicyRecord,
-  type PolicyStatus,
-  type ProvisionalCreateOverrideInput,
-  type UpdatePolicyInput,
 } from "@/features/policies";
 import { useDocumentTitle } from "@/hooks/use-document-title";
+import type {
+  CreatePolicyInput,
+  CreatePolicyOverrideInput,
+  PolicyOverride,
+  PolicyRecord,
+  PolicyStatus,
+  UpdatePolicyInput,
+} from "@/types/policies";
 
 type RightPanelState =
   | { mode: "idle" }
@@ -43,8 +48,6 @@ export function PoliciesPage() {
   useDocumentTitle("Policy Engine");
 
   const queryClient = useQueryClient();
-  const dataSource = usePolicyDataSource();
-  const contractPending = dataSource.contractStatus === "pending";
 
   const [statusFilter, setStatusFilter] = useState<PolicyStatus | "">("");
   const [policyOffset, setPolicyOffset] = useState(0);
@@ -66,28 +69,34 @@ export function PoliciesPage() {
   );
 
   const policiesQuery = usePoliciesQuery(policyListParams);
+  const activeOverlapQuery = useActivePoliciesForOverlapQuery();
 
-  const createMutation = useCreatePolicyDraftMutation();
+  const createMutation = useCreatePolicyMutation();
   const updateMutation = useUpdatePolicyMutation();
   const approveMutation = useApprovePolicyMutation();
   const pauseMutation = usePausePolicyMutation();
   const resumeMutation = useResumePolicyMutation();
-  const overrideMutation = useCreateProvisionalOverrideMutation();
+  const createOverrideMutation = useCreatePolicyOverrideMutation();
+  const endOverrideMutation = useEndPolicyOverrideMutation();
 
   const policies = policiesQuery.data?.data ?? [];
   const policiesTotal = policiesQuery.data?.meta.total ?? 0;
+  const activePolicies = activeOverlapQuery.data?.data ?? [];
+  const activePoliciesTotal = activeOverlapQuery.data?.meta.total ?? 0;
 
   const isActionBusy =
     approveMutation.isPending ||
     pauseMutation.isPending ||
     resumeMutation.isPending ||
-    overrideMutation.isPending;
+    createOverrideMutation.isPending ||
+    endOverrideMutation.isPending;
 
   const actionError =
     approveMutation.error ??
     pauseMutation.error ??
     resumeMutation.error ??
-    overrideMutation.error;
+    createOverrideMutation.error ??
+    endOverrideMutation.error;
 
   const selectedPolicyId =
     panelState.mode === "detail"
@@ -96,14 +105,33 @@ export function PoliciesPage() {
         ? panelState.policy.id
         : null;
 
-  function resetActionMutations() {
+  const resetActionMutations = useCallback(() => {
     createMutation.reset();
     updateMutation.reset();
     approveMutation.reset();
     pauseMutation.reset();
     resumeMutation.reset();
-    overrideMutation.reset();
-  }
+    createOverrideMutation.reset();
+    endOverrideMutation.reset();
+  }, [
+    approveMutation,
+    createMutation,
+    createOverrideMutation,
+    endOverrideMutation,
+    pauseMutation,
+    resumeMutation,
+    updateMutation,
+  ]);
+
+  const handleOverrideExpired = useCallback(
+    (policyId: string) => {
+      void queryClient.invalidateQueries({
+        queryKey: policyKeys.detail(policyId),
+      });
+      void queryClient.invalidateQueries({ queryKey: policyKeys.lists() });
+    },
+    [queryClient],
+  );
 
   function openCreateMode() {
     resetActionMutations();
@@ -128,13 +156,13 @@ export function PoliciesPage() {
     setStatusFeedback(null);
     const refreshed = await queryClient.fetchQuery({
       queryKey: policyKeys.detail(policyId),
-      queryFn: () => dataSource.getPolicy(policyId),
+      queryFn: () => getPolicy(policyId),
     });
     await queryClient.invalidateQueries({ queryKey: policyKeys.lists() });
     setPanelState({ mode: "edit", policy: refreshed.data });
   }
 
-  async function handleCreate(payload: CreatePolicyDraftInput) {
+  async function handleCreate(payload: CreatePolicyInput) {
     try {
       const response = await createMutation.mutateAsync(payload);
       setStatusFeedback({
@@ -195,13 +223,13 @@ export function PoliciesPage() {
       ? "Drafts are never enforced before approval"
       : panelState.mode === "edit"
         ? "Rule changes on active/paused policies return to draft"
-        : "Inspect status, revision, approval, pause, and override";
+        : "Inspect status, revision, approval, pause, and overrides";
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader
         title="Policy Engine"
-        badge={contractPending ? "Awaiting final contract" : "Browser-only"}
+        badge="Browser-only"
         description="User-approved browser domain blocking policies"
         actions={
           <Button type="button" size="sm" onClick={openCreateMode}>
@@ -212,14 +240,14 @@ export function PoliciesPage() {
       />
 
       <div className="min-h-0 flex-1 space-y-3.5 overflow-auto p-3.5">
-        <PolicyContractBanner contractPending={contractPending} />
+        <PolicyDeliveryBanner />
 
         <BrowserLimitsDisclosure />
 
         <PolicySummaryPanel
           policies={policies}
           total={policiesTotal}
-          contractPending={contractPending}
+          isLoading={policiesQuery.isLoading}
         />
 
         <div className="grid min-h-0 grid-cols-1 gap-3.5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_400px]">
@@ -239,7 +267,6 @@ export function PoliciesPage() {
                 offset={policyOffset}
                 selectedPolicyId={selectedPolicyId}
                 statusFilter={statusFilter}
-                contractPending={contractPending}
                 isLoading={policiesQuery.isLoading}
                 isFetching={policiesQuery.isFetching}
                 isError={policiesQuery.isError}
@@ -300,6 +327,9 @@ export function PoliciesPage() {
                 <PolicyDetailPanel
                   key={panelState.policyId}
                   policyId={panelState.policyId}
+                  activePolicies={activePolicies}
+                  activePoliciesTotal={activePoliciesTotal}
+                  activePoliciesError={activeOverlapQuery.error}
                   isBusy={isActionBusy}
                   actionError={actionError}
                   successMessage={
@@ -327,7 +357,9 @@ export function PoliciesPage() {
                           policyId: policy.id,
                           payload: { revision: policy.revision },
                         }),
-                      "Policy paused.",
+                      policy.active_overrides.length > 0
+                        ? "Policy paused and active overrides ended."
+                        : "Policy paused.",
                     )
                   }
                   onResume={(policy) =>
@@ -343,25 +375,38 @@ export function PoliciesPage() {
                   }
                   onCreateOverride={(
                     policy,
-                    payload: ProvisionalCreateOverrideInput,
+                    payload: CreatePolicyOverrideInput,
                   ) =>
                     runDetailAction(
                       policy.id,
                       () =>
-                        overrideMutation.mutateAsync({
+                        createOverrideMutation.mutateAsync({
                           policyId: policy.id,
                           payload,
                         }),
-                      "Temporary override requested.",
+                      `Override created for ${payload.domain} (${payload.duration_minutes} min).`,
                     )
                   }
+                  onEndOverride={(policy, override: PolicyOverride) =>
+                    runDetailAction(
+                      policy.id,
+                      () =>
+                        endOverrideMutation.mutateAsync({
+                          policyId: policy.id,
+                          overrideId: override.id,
+                          payload: { revision: policy.revision },
+                        }),
+                      `Override ended for ${override.domain}.`,
+                    )
+                  }
+                  onOverrideExpired={handleOverrideExpired}
                   onClearError={resetActionMutations}
                 />
               ) : (
                 <EmptyPanelState
                   icon={<Shield className="h-5 w-5" />}
                   title="Select a policy to inspect"
-                  description="Choose a policy to review its revision, status, approval, or pause controls — or create a new draft."
+                  description="Choose a policy to review its revision, status, approval, pause, or temporary override controls — or create a new draft."
                   className="min-h-[260px]"
                 />
               )}

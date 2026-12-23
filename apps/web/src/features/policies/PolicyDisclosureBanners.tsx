@@ -1,41 +1,12 @@
-import { AlertTriangle, Info, ShieldAlert } from "lucide-react";
+import { Info, ShieldAlert } from "lucide-react";
 
 import { OUT_OF_SCOPE_GAMES } from "@/features/policies/labels";
 
-export interface PolicyContractBannerProps {
-  contractPending: boolean;
-}
-
 /**
- * Discloses contract readiness and the backend's inability to confirm whether
- * the browser extension has synced active rules.
+ * Discloses that the backend cannot confirm whether the browser extension has
+ * synced or is currently enforcing active policies.
  */
-export function PolicyContractBanner({
-  contractPending,
-}: PolicyContractBannerProps) {
-  if (contractPending) {
-    return (
-      <div
-        role="status"
-        aria-label="Policy API integration status"
-        className="flex items-start gap-2 rounded-lg border border-warning-border bg-warning-surface px-3.5 py-2.5 text-xs text-warning-foreground"
-      >
-        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-        <div className="space-y-0.5">
-          <p className="font-medium">
-            Awaiting final backend override contract — live API not connected
-          </p>
-          <p className="text-[11px]">
-            Core policy fields, statuses, revision handling, and domain rules
-            are reconciled with <code>docs/M5_POLICY_CONTRACT.md</code> v1. Live
-            requests remain disabled until the backend finalizes the temporary
-            override schema.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
+export function PolicyDeliveryBanner() {
   return (
     <div
       role="status"
@@ -70,9 +41,9 @@ export function BrowserLimitsDisclosure() {
         <p>
           All policy activation requires explicit user approval.{" "}
           <strong>Draft</strong> policies (including any AI-created policy) are{" "}
-          <strong>never enforced</strong>. Changing a rule on an active or
-          paused policy returns it to draft until approved again. Schedules are
-          deferred.
+          <strong>never enforced</strong> in any supervision mode. Changing a
+          rule on an active or paused policy returns it to draft until approved
+          again. Schedules are deferred.
         </p>
         <p>
           Restrictions apply only to supported browser domains and can be

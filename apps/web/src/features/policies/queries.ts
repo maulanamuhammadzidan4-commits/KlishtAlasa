@@ -1,51 +1,70 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { usePolicyDataSource } from "@/features/policies/data-source-context";
+import {
+  approvePolicy,
+  createPolicy,
+  createPolicyOverride,
+  endPolicyOverride,
+  getPolicy,
+  listPolicies,
+  MAX_POLICIES_LIMIT,
+  pausePolicy,
+  resumePolicy,
+  updatePolicy,
+} from "@/features/policies/api";
 import type {
-  CreatePolicyDraftInput,
+  CreatePolicyInput,
+  CreatePolicyOverrideInput,
+  EndPolicyOverrideInput,
   PolicyListParams,
   PolicyTransitionInput,
-  ProvisionalCreateOverrideInput,
   UpdatePolicyInput,
-} from "@/features/policies/provisional-contract";
-
-/** Matches backend v1 default limit (`GET /api/v1/policies?status=&limit=50&offset=0`). */
-export const DEFAULT_POLICIES_LIMIT = 50;
+} from "@/types/policies";
 
 export const policyKeys = {
   all: ["policies"] as const,
   lists: () => [...policyKeys.all, "list"] as const,
   list: (params: PolicyListParams) => [...policyKeys.lists(), params] as const,
+  activeOverlap: () =>
+    [
+      ...policyKeys.lists(),
+      { status: "active" as const, limit: MAX_POLICIES_LIMIT, offset: 0 },
+    ] as const,
   details: () => [...policyKeys.all, "detail"] as const,
   detail: (policyId: string) => [...policyKeys.details(), policyId] as const,
 };
 
 export function usePoliciesQuery(params: PolicyListParams, enabled = true) {
-  const dataSource = usePolicyDataSource();
   return useQuery({
     queryKey: policyKeys.list(params),
-    queryFn: () => dataSource.listPolicies(params),
+    queryFn: () => listPolicies(params),
+    enabled,
+  });
+}
+
+export function useActivePoliciesForOverlapQuery(enabled = true) {
+  return useQuery({
+    queryKey: policyKeys.activeOverlap(),
+    queryFn: () =>
+      listPolicies({ status: "active", limit: MAX_POLICIES_LIMIT, offset: 0 }),
     enabled,
   });
 }
 
 export function usePolicyQuery(policyId: string | null) {
-  const dataSource = usePolicyDataSource();
   return useQuery({
     queryKey: policyKeys.detail(policyId ?? ""),
-    queryFn: () => dataSource.getPolicy(policyId as string),
+    queryFn: () => getPolicy(policyId as string),
     enabled: Boolean(policyId),
     retry: false,
   });
 }
 
-export function useCreatePolicyDraftMutation() {
-  const dataSource = usePolicyDataSource();
+export function useCreatePolicyMutation() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (payload: CreatePolicyDraftInput) =>
-      dataSource.createPolicyDraft(payload),
+    mutationFn: (payload: CreatePolicyInput) => createPolicy(payload),
     onSuccess: (response) => {
       queryClient.setQueryData(policyKeys.detail(response.data.id), response);
       return queryClient.invalidateQueries({ queryKey: policyKeys.lists() });
@@ -54,7 +73,6 @@ export function useCreatePolicyDraftMutation() {
 }
 
 export function useUpdatePolicyMutation() {
-  const dataSource = usePolicyDataSource();
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -64,7 +82,7 @@ export function useUpdatePolicyMutation() {
     }: {
       policyId: string;
       payload: UpdatePolicyInput;
-    }) => dataSource.updatePolicy(policyId, payload),
+    }) => updatePolicy(policyId, payload),
     onSuccess: (response, variables) => {
       queryClient.setQueryData(
         policyKeys.detail(variables.policyId),
@@ -76,7 +94,6 @@ export function useUpdatePolicyMutation() {
 }
 
 export function useApprovePolicyMutation() {
-  const dataSource = usePolicyDataSource();
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -86,7 +103,7 @@ export function useApprovePolicyMutation() {
     }: {
       policyId: string;
       payload: PolicyTransitionInput;
-    }) => dataSource.approvePolicy(policyId, payload),
+    }) => approvePolicy(policyId, payload),
     onSuccess: (response, variables) => {
       queryClient.setQueryData(
         policyKeys.detail(variables.policyId),
@@ -98,7 +115,6 @@ export function useApprovePolicyMutation() {
 }
 
 export function usePausePolicyMutation() {
-  const dataSource = usePolicyDataSource();
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -108,7 +124,7 @@ export function usePausePolicyMutation() {
     }: {
       policyId: string;
       payload: PolicyTransitionInput;
-    }) => dataSource.pausePolicy(policyId, payload),
+    }) => pausePolicy(policyId, payload),
     onSuccess: (response, variables) => {
       queryClient.setQueryData(
         policyKeys.detail(variables.policyId),
@@ -120,7 +136,6 @@ export function usePausePolicyMutation() {
 }
 
 export function useResumePolicyMutation() {
-  const dataSource = usePolicyDataSource();
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -130,7 +145,7 @@ export function useResumePolicyMutation() {
     }: {
       policyId: string;
       payload: PolicyTransitionInput;
-    }) => dataSource.resumePolicy(policyId, payload),
+    }) => resumePolicy(policyId, payload),
     onSuccess: (response, variables) => {
       queryClient.setQueryData(
         policyKeys.detail(variables.policyId),
@@ -141,8 +156,7 @@ export function useResumePolicyMutation() {
   });
 }
 
-export function useCreateProvisionalOverrideMutation() {
-  const dataSource = usePolicyDataSource();
+export function useCreatePolicyOverrideMutation() {
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -151,8 +165,31 @@ export function useCreateProvisionalOverrideMutation() {
       payload,
     }: {
       policyId: string;
-      payload: ProvisionalCreateOverrideInput;
-    }) => dataSource.createProvisionalOverride(policyId, payload),
+      payload: CreatePolicyOverrideInput;
+    }) => createPolicyOverride(policyId, payload),
+    onSuccess: (response, variables) => {
+      queryClient.setQueryData(
+        policyKeys.detail(variables.policyId),
+        response,
+      );
+      return queryClient.invalidateQueries({ queryKey: policyKeys.lists() });
+    },
+  });
+}
+
+export function useEndPolicyOverrideMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({
+      policyId,
+      overrideId,
+      payload,
+    }: {
+      policyId: string;
+      overrideId: string;
+      payload: EndPolicyOverrideInput;
+    }) => endPolicyOverride(policyId, overrideId, payload),
     onSuccess: (response, variables) => {
       queryClient.setQueryData(
         policyKeys.detail(variables.policyId),

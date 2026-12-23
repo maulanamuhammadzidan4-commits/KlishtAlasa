@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -7,28 +8,22 @@ import {
   within,
 } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { appRoutes } from "@/app/router";
 import { ThemeProvider } from "@/app/theme-provider";
 import {
   doesEditChangeRule,
+  findOverlappingActivePolicies,
+  isDomainCoveredBy,
+  isOverrideLive,
   normalizeDomainInput,
   parseDomainsInput,
-  POLICY_CONTRACT_PENDING_CODE,
-  POLICY_CONTRACT_PENDING_MESSAGE,
-  PolicyDataSourceProvider,
   validateOverrideForm,
   validatePolicyForm,
-  type CreatePolicyDraftInput,
-  type PolicyDataSource,
-  type PolicyListParams,
-  type PolicyRecord,
-  type PolicyTransitionInput,
-  type ProvisionalCreateOverrideInput,
-  type UpdatePolicyInput,
 } from "@/features/policies";
-import { ApiClientError } from "@/lib/api-client";
+import { env } from "@/lib/env";
+import type { PolicyOverride, PolicyRecord } from "@/types/policies";
 
 function createTestQueryClient() {
   return new QueryClient({
@@ -39,246 +34,133 @@ function createTestQueryClient() {
   });
 }
 
-function renderPoliciesRoute(dataSource?: PolicyDataSource) {
+function renderPoliciesRoute() {
   const queryClient = createTestQueryClient();
   const router = createMemoryRouter(appRoutes, {
     initialEntries: ["/policies"],
   });
 
-  const tree = (
+  return render(
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
         <RouterProvider router={router} />
       </QueryClientProvider>
-    </ThemeProvider>
-  );
-
-  return render(
-    dataSource ? (
-      <PolicyDataSourceProvider dataSource={dataSource}>
-        {tree}
-      </PolicyDataSourceProvider>
-    ) : (
-      tree
-    ),
+    </ThemeProvider>,
   );
 }
 
-const DRAFT_POLICY: PolicyRecord = {
-  id: "11111111-1111-4111-8111-111111111111",
-  name: "Focus block",
-  description: "Limit scrolling during morning study block.",
-  status: "draft",
-  rule_type: "block_domains",
-  rule_config: { domains: ["youtube.com", "x.com"] },
-  rule_config_version: 1,
-  created_by: "user",
-  revision: 1,
-  approved_at: null,
-  created_at: "2026-12-23T00:00:00Z",
-  updated_at: "2026-12-23T00:00:00Z",
-};
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
 
-const AI_DRAFT_POLICY: PolicyRecord = {
+interface RecordedRequest {
+  url: string;
+  method: string;
+  contentType: string | null;
+  body: unknown;
+}
+
+function makePolicy(overrides: Partial<PolicyRecord> = {}): PolicyRecord {
+  return {
+    id: "11111111-1111-4111-8111-111111111111",
+    name: "Focus block",
+    description: "Limit distractions during study.",
+    status: "draft",
+    rule_type: "block_domains",
+    rule_config: { domains: ["youtube.com", "x.com"] },
+    rule_config_version: 1,
+    created_by: "user",
+    revision: 1,
+    active_overrides: [],
+    approved_at: null,
+    created_at: "2026-12-23T00:00:00Z",
+    updated_at: "2026-12-23T00:00:00Z",
+    ...overrides,
+  };
+}
+
+function makeOverride(overrides: Partial<PolicyOverride> = {}): PolicyOverride {
+  return {
+    id: "aaaa1111-1111-4111-8111-111111111111",
+    domain: "youtube.com",
+    reason: "Lecture video",
+    duration_minutes: 15,
+    created_at: "2026-12-23T02:00:00Z",
+    expires_at: "2026-12-23T02:15:00Z",
+    ...overrides,
+  };
+}
+
+const AI_DRAFT = makePolicy({
   id: "22222222-2222-4222-8222-222222222222",
   name: "Suggested anime rule",
   description: "AI suggestion requiring explicit approval.",
   status: "draft",
-  rule_type: "block_domains",
   rule_config: { domains: ["example-anime.test"] },
-  rule_config_version: 1,
   created_by: "ai",
   revision: 1,
-  approved_at: null,
-  created_at: "2026-12-23T00:05:00Z",
-  updated_at: "2026-12-23T00:05:00Z",
-};
+});
 
-const ACTIVE_POLICY: PolicyRecord = {
+const ACTIVE_FOCUS = makePolicy({
   id: "33333333-3333-4333-8333-333333333333",
-  name: "Art study rule",
-  description: "Keep references focused.",
+  name: "Focus",
+  description: "Core distraction rule",
   status: "active",
-  rule_type: "block_domains",
-  rule_config: { domains: ["pinterest.com", "deviantart.com"] },
-  rule_config_version: 1,
-  created_by: "user",
-  revision: 2,
+  rule_config: { domains: ["youtube.com", "x.com"] },
+  revision: 4,
   approved_at: "2026-12-23T01:00:00Z",
-  created_at: "2026-12-23T00:10:00Z",
-  updated_at: "2026-12-23T01:00:00Z",
-};
+});
 
-const PAUSED_POLICY: PolicyRecord = {
+const ACTIVE_SECONDARY = makePolicy({
   id: "44444444-4444-4444-8444-444444444444",
-  name: "Evening rule",
+  name: "Evening Block",
+  description: "Second active rule covering YouTube",
+  status: "active",
+  rule_config: { domains: ["youtube.com"] },
+  revision: 2,
+  approved_at: "2026-12-23T01:10:00Z",
+});
+
+const PAUSED_POLICY = makePolicy({
+  id: "55555555-5555-4555-8555-555555555555",
+  name: "Art study rule",
   description: null,
   status: "paused",
-  rule_type: "block_domains",
-  rule_config: { domains: ["reddit.com"] },
-  rule_config_version: 1,
-  created_by: "user",
+  rule_config: { domains: ["pinterest.com"] },
   revision: 3,
   approved_at: "2026-12-23T01:00:00Z",
-  created_at: "2026-12-23T00:15:00Z",
-  updated_at: "2026-12-23T01:30:00Z",
-};
+});
 
-function clonePolicy(p: PolicyRecord): PolicyRecord {
-  return {
-    ...p,
-    rule_config: { domains: [...p.rule_config.domains] },
-    provisional_overrides: p.provisional_overrides
-      ? [...p.provisional_overrides]
-      : undefined,
-  };
-}
-
-function createStubDataSource(
-  initialPolicies: PolicyRecord[] = [
-    DRAFT_POLICY,
-    AI_DRAFT_POLICY,
-    ACTIVE_POLICY,
-    PAUSED_POLICY,
-  ],
-  overrides: Partial<PolicyDataSource> = {},
+function installFetchMock(
+  handler: (req: RecordedRequest) => Response | Promise<Response>,
 ) {
-  const policies = initialPolicies.map(clonePolicy);
-
-  function find(id: string): PolicyRecord {
-    const found = policies.find((p) => p.id === id);
-    if (!found) {
-      throw new ApiClientError(404, {
-        code: "NOT_FOUND",
-        message: "Policy not found.",
-      });
-    }
-    return found;
-  }
-
-  function assertRevision(policy: PolicyRecord, revision: number) {
-    if (policy.revision !== revision) {
-      throw new ApiClientError(409, {
-        code: "CONFLICT",
-        message:
-          "The policy was changed since this revision. Reload it and try again.",
-      });
-    }
-  }
-
-  const dataSource: PolicyDataSource = {
-    contractStatus: "connected",
-    async listPolicies(params: PolicyListParams) {
-      const filtered = policies.filter((p) =>
-        params.status ? p.status === params.status : true,
-      );
-      const limit = params.limit ?? 50;
-      const offset = params.offset ?? 0;
-      return {
-        data: filtered.slice(offset, offset + limit).map(clonePolicy),
-        meta: { limit, offset, total: filtered.length },
+  const requests: RecordedRequest[] = [];
+  const fetchSpy = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      const headers = new Headers(init?.headers);
+      const rawBody =
+        typeof init?.body === "string" && init.body.length > 0
+          ? JSON.parse(init.body)
+          : undefined;
+      const recorded: RecordedRequest = {
+        url,
+        method,
+        contentType: headers.get("Content-Type"),
+        body: rawBody,
       };
-    },
-    async getPolicy(policyId: string) {
-      return { data: clonePolicy(find(policyId)) };
-    },
-    async createPolicyDraft(payload: CreatePolicyDraftInput) {
-      const created: PolicyRecord = {
-        id: "99999999-9999-4999-8999-999999999999",
-        name: payload.name,
-        description: payload.description ?? null,
-        status: "draft",
-        rule_type: payload.rule_type,
-        rule_config: { domains: [...payload.rule_config.domains] },
-        rule_config_version: 1,
-        created_by: "user",
-        revision: 1,
-        approved_at: null,
-        created_at: "2026-12-23T02:00:00Z",
-        updated_at: "2026-12-23T02:00:00Z",
-      };
-      policies.unshift(created);
-      return { data: clonePolicy(created) };
-    },
-    async updatePolicy(policyId: string, payload: UpdatePolicyInput) {
-      const policy = find(policyId);
-      assertRevision(policy, payload.revision);
-      const ruleChanged =
-        payload.rule_type !== undefined || payload.rule_config !== undefined;
-      if (payload.name !== undefined) policy.name = payload.name;
-      if (payload.description !== undefined)
-        policy.description = payload.description;
-      if (payload.rule_type !== undefined) policy.rule_type = payload.rule_type;
-      if (payload.rule_config !== undefined)
-        policy.rule_config = { domains: [...payload.rule_config.domains] };
-      if (ruleChanged) {
-        policy.status = "draft";
-        policy.approved_at = null;
-      }
-      policy.revision += 1;
-      policy.updated_at = "2026-12-23T02:10:00Z";
-      return { data: clonePolicy(policy) };
-    },
-    async approvePolicy(policyId: string, payload: PolicyTransitionInput) {
-      const policy = find(policyId);
-      assertRevision(policy, payload.revision);
-      if (policy.status !== "draft") {
-        throw new ApiClientError(400, {
-          code: "INVALID_OPERATION",
-          message: `Cannot approve a policy that is ${policy.status}.`,
-        });
-      }
-      policy.status = "active";
-      policy.approved_at = "2026-12-23T02:15:00Z";
-      policy.revision += 1;
-      return { data: clonePolicy(policy) };
-    },
-    async pausePolicy(policyId: string, payload: PolicyTransitionInput) {
-      const policy = find(policyId);
-      assertRevision(policy, payload.revision);
-      if (policy.status !== "active") {
-        throw new ApiClientError(400, {
-          code: "INVALID_OPERATION",
-          message: `Cannot pause a policy that is ${policy.status}.`,
-        });
-      }
-      policy.status = "paused";
-      policy.revision += 1;
-      return { data: clonePolicy(policy) };
-    },
-    async resumePolicy(policyId: string, payload: PolicyTransitionInput) {
-      const policy = find(policyId);
-      assertRevision(policy, payload.revision);
-      if (policy.status !== "paused") {
-        throw new ApiClientError(400, {
-          code: "INVALID_OPERATION",
-          message: `Cannot resume a policy that is ${policy.status}.`,
-        });
-      }
-      policy.status = "active";
-      policy.revision += 1;
-      return { data: clonePolicy(policy) };
-    },
-    async createProvisionalOverride(
-      policyId: string,
-      payload: ProvisionalCreateOverrideInput,
-    ) {
-      const policy = find(policyId);
-      policy.provisional_overrides = [
-        {
-          ...payload,
-          expires_at: "2026-12-23T02:45:00Z",
-        },
-      ];
-      return { data: clonePolicy(policy) };
-    },
-    ...overrides,
-  };
-
-  return { dataSource, policies };
+      requests.push(recorded);
+      return handler(recorded);
+    });
+  return { requests, fetchSpy };
 }
 
-describe("M5 reconciled domain & form validation", () => {
+describe("M5 final contract validation & overlap helpers", () => {
   it("strips only one trailing dot and preserves www.", () => {
     expect(normalizeDomainInput("  YouTube.COM.  ")).toBe("youtube.com");
     expect(normalizeDomainInput("WWW.Example.Org.")).toBe("www.example.org");
@@ -299,170 +181,558 @@ describe("M5 reconciled domain & form validation", () => {
     ]);
   });
 
-  it("accepts up to 2000-character descriptions and omits unchanged fields on PATCH", () => {
-    const validCreate = validatePolicyForm(
-      {
-        name: "Long note",
-        ruleType: "block_domains",
-        domainsText: "example.com",
-        description: "a".repeat(2000),
-      },
-      { mode: "create" },
+  it("matches exact domain or subdomain only (never parent or suffix collision)", () => {
+    expect(isDomainCoveredBy("youtube.com", ["youtube.com"])).toBe(true);
+    expect(isDomainCoveredBy("m.youtube.com", ["youtube.com"])).toBe(true);
+    expect(isDomainCoveredBy("notyoutube.com", ["youtube.com"])).toBe(false);
+    expect(isDomainCoveredBy("youtube.com.evil.example", ["youtube.com"])).toBe(
+      false,
     );
-    expect(validCreate.errors).toEqual({});
+    expect(isDomainCoveredBy("youtube.com", ["m.youtube.com"])).toBe(false);
+  });
 
-    const tooLong = validatePolicyForm(
-      {
-        name: "Too long",
-        ruleType: "block_domains",
-        domainsText: "example.com",
-        description: "a".repeat(2001),
-      },
-      { mode: "create" },
-    );
-    expect(tooLong.errors.description).toContain("2000 characters");
+  it("evaluates override liveness strictly as now < expires_at", () => {
+    const ov = makeOverride({ expires_at: "2026-12-23T02:15:00Z" });
+    expect(isOverrideLive(ov, Date.parse("2026-12-23T02:14:59Z"))).toBe(true);
+    expect(isOverrideLive(ov, Date.parse("2026-12-23T02:15:00Z"))).toBe(false);
+    expect(isOverrideLive(ov, Date.parse("2026-12-23T02:15:01Z"))).toBe(false);
+  });
 
-    const metadataOnlyPatch = validatePolicyForm(
-      {
-        name: "Renamed art rule",
-        ruleType: "block_domains",
-        domainsText: "pinterest.com\ndeviantart.com",
-        description: "Keep references focused.",
-      },
-      { mode: "edit", initialPolicy: ACTIVE_POLICY },
-    );
-    expect(metadataOnlyPatch.updatePayload).toEqual({
-      revision: 2,
-      name: "Renamed art rule",
+  it("validates override subdomains, parent rejection, reason length, and 5/15/30 durations", () => {
+    expect(
+      validateOverrideForm(
+        { domain: "m.youtube.com.", reason: " Lecture ", durationMinutes: "15" },
+        ["youtube.com"],
+        4,
+      ).payload,
+    ).toEqual({
+      revision: 4,
+      domain: "m.youtube.com",
+      reason: "Lecture",
+      duration_minutes: 15,
+    });
+
+    expect(
+      validateOverrideForm(
+        { domain: "youtube.com", reason: "x".repeat(501), durationMinutes: "10" },
+        ["m.youtube.com"],
+        4,
+      ).errors,
+    ).toEqual({
+      domain:
+        "Domain must match or be a subdomain of a domain blocked by this policy.",
+      reason: "Reason must be 500 characters or fewer.",
+      durationMinutes: "Select 5, 15, or 30 minutes.",
     });
   });
 
-  it("detects rule changes vs metadata-only changes", () => {
+  it("builds minimal PATCH payload with revision and detects rule vs metadata edits", () => {
     expect(
-      doesEditChangeRule(ACTIVE_POLICY, {
-        name: "New name",
+      doesEditChangeRule(ACTIVE_FOCUS, {
+        name: "Renamed",
         ruleType: "block_domains",
-        domainsText: "pinterest.com\ndeviantart.com",
-        description: "New note",
+        domainsText: "youtube.com\nx.com",
+        description: "Updated note",
       }),
     ).toBe(false);
 
-    expect(
-      doesEditChangeRule(ACTIVE_POLICY, {
-        name: ACTIVE_POLICY.name,
+    const patch = validatePolicyForm(
+      {
+        name: "Renamed",
         ruleType: "block_domains",
-        domainsText: "pinterest.com",
-        description: ACTIVE_POLICY.description ?? "",
-      }),
-    ).toBe(true);
+        domainsText: "youtube.com\nx.com",
+        description: "Core distraction rule",
+      },
+      { mode: "edit", initialPolicy: ACTIVE_FOCUS },
+    );
+    expect(patch.updatePayload).toEqual({
+      revision: 4,
+      name: "Renamed",
+    });
+
+    const ruleEdit = validatePolicyForm(
+      {
+        name: ACTIVE_FOCUS.name,
+        ruleType: "block_domains",
+        domainsText: "x.com",
+        description: ACTIVE_FOCUS.description ?? "",
+      },
+      { mode: "edit", initialPolicy: ACTIVE_FOCUS },
+    );
+    expect(ruleEdit.updatePayload).toEqual({
+      revision: 4,
+      rule_config: { domains: ["x.com"] },
+    });
   });
 
-  it("validates provisional override against policy domains and 5/15/30-min options", () => {
-    expect(
-      validateOverrideForm(
-        { domain: "other.com", reason: "", durationMinutes: "60" },
-        ["pinterest.com"],
-      ).errors,
-    ).toEqual({
-      domain: "Select one domain from this policy.",
-      reason: "Provide a reason for the temporary override.",
-      durationMinutes: "Select 5, 15, or 30 minutes.",
+  it("detects blocking, overridden, and subdomain overlaps across other active policies", () => {
+    const now = Date.parse("2026-12-23T02:05:00Z");
+    const otherBlocking = makePolicy({
+      id: "b1",
+      name: "Policy B",
+      status: "active",
+      rule_config: { domains: ["youtube.com"] },
+    });
+    const otherOverridden = makePolicy({
+      id: "c1",
+      name: "Policy C",
+      status: "active",
+      rule_config: { domains: ["youtube.com"] },
+      active_overrides: [
+        makeOverride({ domain: "youtube.com", expires_at: "2026-12-23T02:20:00Z" }),
+      ],
+    });
+    const otherSubdomain = makePolicy({
+      id: "d1",
+      name: "Policy D",
+      status: "active",
+      rule_config: { domains: ["m.youtube.com"] },
+    });
+    const otherPaused = makePolicy({
+      id: "e1",
+      name: "Policy E",
+      status: "paused",
+      rule_config: { domains: ["youtube.com"] },
     });
 
-    expect(
-      validateOverrideForm(
-        { domain: "pinterest.com", reason: "Check reference", durationMinutes: "15" },
-        ["pinterest.com"],
-      ).payload,
-    ).toEqual({
-      domain: "pinterest.com",
-      reason: "Check reference",
-      duration_minutes: 15,
-    });
+    const overlaps = findOverlappingActivePolicies(
+      ACTIVE_FOCUS.id,
+      "youtube.com",
+      [ACTIVE_FOCUS, otherBlocking, otherOverridden, otherSubdomain, otherPaused],
+      now,
+    );
+
+    expect(overlaps.map((item) => [item.policy.name, item.kind])).toEqual([
+      ["Policy B", "blocking"],
+      ["Policy C", "overridden"],
+      ["Policy D", "subdomain"],
+    ]);
   });
 });
 
-describe("PoliciesPage contract-pending baseline", () => {
-  afterEach(() => {
+describe("PoliciesPage real API integration (mocked HTTP)", () => {
+  beforeEach(() => {
     vi.restoreAllMocks();
   });
 
-  it("makes zero fetch calls, discloses pending override contract, and omits archive/delete/audit/eval UI", async () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch");
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("calls documented policy endpoints with JSON headers and revision propagation across full lifecycle", async () => {
+    let store: PolicyRecord[] = [AI_DRAFT];
+    const { requests } = installFetchMock((req) => {
+      if (req.method === "GET" && req.url.startsWith(`${env.apiBaseUrl}/policies?`)) {
+        const parsedUrl = new URL(req.url);
+        const status = parsedUrl.searchParams.get("status");
+        const filtered = status
+          ? store.filter((p) => p.status === status)
+          : store;
+        return jsonResponse({
+          data: filtered,
+          meta: { limit: 50, offset: 0, total: filtered.length },
+        });
+      }
+      if (req.method === "POST" && req.url === `${env.apiBaseUrl}/policies`) {
+        const body = req.body as {
+          name: string;
+          rule_type: "block_domains";
+          rule_config: { domains: string[] };
+          description: string | null;
+        };
+        const created = makePolicy({
+          id: "99999999-9999-4999-8999-999999999999",
+          name: body.name,
+          description: body.description,
+          rule_type: body.rule_type,
+          rule_config: body.rule_config,
+          revision: 1,
+          status: "draft",
+        });
+        store = [created, ...store];
+        return jsonResponse({ data: created }, 201);
+      }
+      const match = req.url.match(
+        new RegExp(`^${env.apiBaseUrl}/policies/([^/]+)(?:/(approve|pause|resume))?$`),
+      );
+      if (match) {
+        const [, id, action] = match;
+        const policy = store.find((p) => p.id === id);
+        if (!policy) {
+          return jsonResponse(
+            { error: { code: "NOT_FOUND", message: "Policy not found." } },
+            404,
+          );
+        }
+        if (req.method === "GET") {
+          return jsonResponse({ data: policy });
+        }
+        if (req.method === "POST" && action === "approve") {
+          const next = {
+            ...policy,
+            status: "active" as const,
+            approved_at: "2026-12-23T02:00:00Z",
+            revision: policy.revision + 1,
+          };
+          store = store.map((p) => (p.id === id ? next : p));
+          return jsonResponse({ data: next });
+        }
+        if (req.method === "POST" && action === "pause") {
+          const next = {
+            ...policy,
+            status: "paused" as const,
+            revision: policy.revision + 1,
+          };
+          store = store.map((p) => (p.id === id ? next : p));
+          return jsonResponse({ data: next });
+        }
+        if (req.method === "POST" && action === "resume") {
+          const next = {
+            ...policy,
+            status: "active" as const,
+            revision: policy.revision + 1,
+          };
+          store = store.map((p) => (p.id === id ? next : p));
+          return jsonResponse({ data: next });
+        }
+      }
+      throw new Error(`Unexpected request: ${req.method} ${req.url}`);
+    });
+
     renderPoliciesRoute();
 
+    // Discloses active != proof of enforcement and omits unsupported features
     expect(
-      await screen.findByText(
-        "Awaiting final backend override contract — live API not connected",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/Uma Musume Pretty Derby, Riichi City, Minecraft/i),
+      await screen.findByText(/cannot confirm whether the extension has synced/i),
     ).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Audit Events" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Evaluation" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
 
-  it("surfaces explicit 501 contract-pending error on draft submit", async () => {
-    renderPoliciesRoute();
-
-    fireEvent.click(
-      await screen.findByRole("button", { name: "New Draft Policy" }),
-    );
+    // Create draft
+    expect(
+      await screen.findByText("Suggested anime rule"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "New Draft Policy" }));
     fireEvent.change(screen.getByLabelText("Policy Name"), {
       target: { value: "Focus" },
     });
     fireEvent.change(screen.getByLabelText("Blocked Domains"), {
-      target: { value: "youtube.com" },
+      target: { value: "YouTube.com.\nx.com" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save Draft" }));
 
     expect(
-      await screen.findByText(POLICY_CONTRACT_PENDING_MESSAGE),
+      await screen.findByText(
+        "Draft policy created (not enforced until approved).",
+      ),
     ).toBeInTheDocument();
-    expect(POLICY_CONTRACT_PENDING_CODE).toBe("POLICY_CONTRACT_PENDING");
-  });
-});
 
-describe("PoliciesPage reconciled workflows (stubbed data source)", () => {
-  it("warns before returning an active policy to draft on rule edit, and keeps status on metadata-only edit", async () => {
-    const { dataSource } = createStubDataSource([ACTIVE_POLICY]);
-    renderPoliciesRoute(dataSource);
+    const createReq = requests.find((r) => r.method === "POST" && r.url.endsWith("/policies"));
+    expect(createReq?.contentType).toBe("application/json");
+    expect(createReq?.body).toEqual({
+      name: "Focus",
+      description: null,
+      rule_type: "block_domains",
+      rule_config: { domains: ["youtube.com", "x.com"] },
+    });
 
+    // Approve (rev 1 -> 2)
+    fireEvent.click(screen.getByRole("button", { name: "Approve & Activate" }));
     fireEvent.click(
-      await screen.findByRole("button", { name: /Art study rule/i }),
+      within(
+        screen.getByRole("alertdialog", { name: "Confirm policy approval" }),
+      ).getByRole("button", { name: "Confirm Approval" }),
     );
     expect(
       await screen.findByText(
-        "Archive and delete are not part of the M5 v1 backend contract.",
+        "Policy approved and offered to the browser extension.",
       ),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
 
-    // Metadata-only edit preserves status and shows no reset warning
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    fireEvent.change(screen.getByLabelText("Policy Name"), {
-      target: { value: "Art study rule v2" },
+    // Pause (rev 2 -> 3)
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    expect(await screen.findByText("Policy paused.")).toBeInTheDocument();
+
+    // Resume (rev 3 -> 4)
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    expect(
+      await screen.findByText(
+        "Policy resumed and offered to the browser extension.",
+      ),
+    ).toBeInTheDocument();
+
+    const transitions = requests.filter((r) =>
+      /\/(approve|pause|resume)$/.test(r.url),
+    );
+    expect(
+      transitions.map((r) => [
+        r.method,
+        r.url.replace(env.apiBaseUrl, ""),
+        r.contentType,
+        r.body,
+      ]),
+    ).toEqual([
+      [
+        "POST",
+        "/policies/99999999-9999-4999-8999-999999999999/approve",
+        "application/json",
+        { revision: 1 },
+      ],
+      [
+        "POST",
+        "/policies/99999999-9999-4999-8999-999999999999/pause",
+        "application/json",
+        { revision: 2 },
+      ],
+      [
+        "POST",
+        "/policies/99999999-9999-4999-8999-999999999999/resume",
+        "application/json",
+        { revision: 3 },
+      ],
+    ]);
+
+    // AI-created policy shows explicit approval warning
+    fireEvent.click(
+      screen.getByRole("button", { name: /Suggested anime rule/i }),
+    );
+    expect(
+      await screen.findByText(/requires explicit user approval/i),
+    ).toBeInTheDocument();
+  });
+
+  it("handles override create, overlap warning, pause confirmation, and early termination with exact endpoints", async () => {
+    const createdOverride = makeOverride({
+      id: "oooo1111-1111-4111-8111-111111111111",
+      domain: "m.youtube.com",
+      reason: "Lecture video",
+      duration_minutes: 15,
+      created_at: new Date(Date.now()).toISOString(),
+      expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
+    });
+    let focusPolicy: PolicyRecord = { ...ACTIVE_FOCUS, active_overrides: [] };
+
+    const { requests } = installFetchMock((req) => {
+      if (req.method === "GET" && req.url.startsWith(`${env.apiBaseUrl}/policies?`)) {
+        return jsonResponse({
+          data: [focusPolicy, ACTIVE_SECONDARY],
+          meta: { limit: 50, offset: 0, total: 2 },
+        });
+      }
+      if (req.method === "GET" && req.url === `${env.apiBaseUrl}/policies/${focusPolicy.id}`) {
+        return jsonResponse({ data: focusPolicy });
+      }
+      if (
+        req.method === "POST" &&
+        req.url === `${env.apiBaseUrl}/policies/${focusPolicy.id}/overrides`
+      ) {
+        focusPolicy = {
+          ...focusPolicy,
+          revision: focusPolicy.revision + 1,
+          active_overrides: [createdOverride],
+        };
+        return jsonResponse({ data: focusPolicy }, 201);
+      }
+      if (
+        req.method === "POST" &&
+        req.url ===
+          `${env.apiBaseUrl}/policies/${focusPolicy.id}/overrides/${createdOverride.id}/end`
+      ) {
+        focusPolicy = {
+          ...focusPolicy,
+          revision: focusPolicy.revision + 1,
+          active_overrides: [],
+        };
+        return jsonResponse({ data: focusPolicy });
+      }
+      throw new Error(`Unexpected request: ${req.method} ${req.url}`);
+    });
+
+    renderPoliciesRoute();
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Focus\b/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add Override" }));
+
+    const form = screen.getByRole("form", { name: "Temporary domain override" });
+    fireEvent.change(within(form).getByLabelText("Domain or covered subdomain"), {
+      target: { value: "m.youtube.com" },
+    });
+
+    // Overlap warning because ACTIVE_SECONDARY also blocks youtube.com
+    expect(
+      await within(form).findByText(/also blocks/i),
+    ).toBeInTheDocument();
+    expect(
+      within(form).getAllByText("Evening Block").length,
+    ).toBeGreaterThanOrEqual(1);
+
+    fireEvent.change(within(form).getByLabelText("Reason (required)"), {
+      target: { value: "Lecture video" },
+    });
+    fireEvent.click(
+      within(form).getByRole("button", { name: "Create Override" }),
+    );
+
+    expect(
+      await screen.findByText("Override created for m.youtube.com (15 min)."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Active overrides (1)")).toBeInTheDocument();
+    expect(screen.getByText("Reason: Lecture video")).toBeInTheDocument();
+
+    // Pausing while override is active warns before ending overrides
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    const pauseDialog = screen.getByRole("alertdialog", {
+      name: "Confirm pausing policy",
     });
     expect(
-      screen.getByText(/keeps this policy/i),
+      within(pauseDialog).getByText(/Resuming later will not revive them/i),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Rule change resets approval/i)).toBeNull();
+    fireEvent.click(within(pauseDialog).getByRole("button", { name: "Cancel" }));
 
+    // Early termination
+    fireEvent.click(
+      screen.getByRole("button", { name: "End override for m.youtube.com" }),
+    );
+    expect(
+      await screen.findByText("Override ended for m.youtube.com."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Active overrides (1)")).toBeNull();
+
+    const overrideCreateReq = requests.find((r) =>
+      r.url.endsWith(`/policies/${ACTIVE_FOCUS.id}/overrides`),
+    );
+    expect(overrideCreateReq?.contentType).toBe("application/json");
+    expect(overrideCreateReq?.body).toEqual({
+      revision: 4,
+      domain: "m.youtube.com",
+      reason: "Lecture video",
+      duration_minutes: 15,
+    });
+
+    const overrideEndReq = requests.find((r) =>
+      r.url.endsWith(
+        `/policies/${ACTIVE_FOCUS.id}/overrides/${createdOverride.id}/end`,
+      ),
+    );
+    expect(overrideEndReq?.contentType).toBe("application/json");
+    expect(overrideEndReq?.body).toEqual({ revision: 5 });
+  });
+
+  it("refetches the policy automatically when an active override expires", async () => {
+    const shortExpiryMs = Date.now() + 800;
+    const expiringOverride = makeOverride({
+      id: "eeee1111-1111-4111-8111-111111111111",
+      domain: "youtube.com",
+      reason: "Quick check",
+      duration_minutes: 5,
+      created_at: new Date(Date.now() - 1000).toISOString(),
+      expires_at: new Date(shortExpiryMs).toISOString(),
+    });
+    let detailFetches = 0;
+
+    installFetchMock((req) => {
+      const livePolicy: PolicyRecord = {
+        ...ACTIVE_FOCUS,
+        active_overrides: Date.now() < shortExpiryMs ? [expiringOverride] : [],
+      };
+      if (req.method === "GET" && req.url.startsWith(`${env.apiBaseUrl}/policies?`)) {
+        return jsonResponse({
+          data: [livePolicy],
+          meta: { limit: 50, offset: 0, total: 1 },
+        });
+      }
+      if (req.method === "GET" && req.url === `${env.apiBaseUrl}/policies/${ACTIVE_FOCUS.id}`) {
+        detailFetches += 1;
+        return jsonResponse({ data: livePolicy });
+      }
+      throw new Error(`Unexpected request: ${req.method} ${req.url}`);
+    });
+
+    renderPoliciesRoute();
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Focus\b/i }));
+    expect(await screen.findByText("Active overrides (1)")).toBeInTheDocument();
+
+    await waitFor(
+      () => {
+        expect(detailFetches).toBeGreaterThanOrEqual(2);
+        expect(screen.queryByText("Active overrides (1)")).toBeNull();
+      },
+      { timeout: 2500 },
+    );
+  });
+
+  it("warns about resetting approval and ending overrides on rule edit, and keeps status on metadata edit", async () => {
+    let policy: PolicyRecord = {
+      ...ACTIVE_FOCUS,
+      active_overrides: [
+        makeOverride({
+          expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
+        }),
+      ],
+    };
+
+    const { requests } = installFetchMock((req) => {
+      if (req.method === "GET" && req.url.startsWith(`${env.apiBaseUrl}/policies?`)) {
+        return jsonResponse({
+          data: [policy],
+          meta: { limit: 50, offset: 0, total: 1 },
+        });
+      }
+      if (req.method === "GET" && req.url === `${env.apiBaseUrl}/policies/${policy.id}`) {
+        return jsonResponse({ data: policy });
+      }
+      if (req.method === "PATCH" && req.url === `${env.apiBaseUrl}/policies/${policy.id}`) {
+        const body = req.body as {
+          revision: number;
+          name?: string;
+          rule_config?: { domains: string[] };
+        };
+        if (body.rule_config) {
+          policy = {
+            ...policy,
+            rule_config: body.rule_config,
+            status: "draft",
+            approved_at: null,
+            active_overrides: [],
+            revision: policy.revision + 1,
+          };
+        } else if (body.name) {
+          policy = {
+            ...policy,
+            name: body.name,
+            revision: policy.revision + 1,
+          };
+        }
+        return jsonResponse({ data: policy });
+      }
+      throw new Error(`Unexpected request: ${req.method} ${req.url}`);
+    });
+
+    renderPoliciesRoute();
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Focus\b/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+
+    // Metadata-only edit preserves status and overrides
+    fireEvent.change(screen.getByLabelText("Policy Name"), {
+      target: { value: "Focus v2" },
+    });
+    expect(screen.getByText(/preserves its approval and active overrides/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Rule change resets approval/i)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
     expect(await screen.findByText("Policy updated.")).toBeInTheDocument();
 
-    // Rule edit on active policy shows warning BEFORE saving and reverts to draft
+    // Rule edit warns about returning to draft AND ending active overrides
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByLabelText("Blocked Domains"), {
-      target: { value: "pinterest.com" },
+      target: { value: "x.com" },
     });
+    expect(screen.getByText(/Rule change resets approval/i)).toBeInTheDocument();
     expect(
-      screen.getByText(/Rule change resets approval/i),
+      screen.getByText(/1 active override will also end/i),
     ).toBeInTheDocument();
     fireEvent.click(
       screen.getByRole("button", { name: "Save & Return to Draft" }),
@@ -473,18 +743,34 @@ describe("PoliciesPage reconciled workflows (stubbed data source)", () => {
         "Rule updated. Policy returned to draft (not enforced) until re-approved.",
       ),
     ).toBeInTheDocument();
+
+    const patches = requests.filter((r) => r.method === "PATCH");
+    expect(patches.map((r) => [r.contentType, r.body])).toEqual([
+      ["application/json", { revision: 4, name: "Focus v2" }],
+      ["application/json", { revision: 5, rule_config: { domains: ["x.com"] } }],
+    ]);
   });
 
-  it("shows the draft-reset warning when editing rule domains on a paused policy", async () => {
-    const { dataSource } = createStubDataSource([PAUSED_POLICY]);
-    renderPoliciesRoute(dataSource);
+  it("shows paused-policy draft-reset warning when rule domains change", async () => {
+    installFetchMock((req) => {
+      if (req.method === "GET" && req.url.startsWith(`${env.apiBaseUrl}/policies?`)) {
+        return jsonResponse({
+          data: [PAUSED_POLICY],
+          meta: { limit: 50, offset: 0, total: 1 },
+        });
+      }
+      if (req.method === "GET" && req.url === `${env.apiBaseUrl}/policies/${PAUSED_POLICY.id}`) {
+        return jsonResponse({ data: PAUSED_POLICY });
+      }
+      throw new Error(`Unexpected request: ${req.method} ${req.url}`);
+    });
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: /Evening rule/i }),
-    );
+    renderPoliciesRoute();
+
+    fireEvent.click(await screen.findByRole("button", { name: /Art study rule/i }));
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByLabelText("Blocked Domains"), {
-      target: { value: "reddit.com\nx.com" },
+      target: { value: "pinterest.com\ndeviantart.com" },
     });
 
     expect(
@@ -492,116 +778,175 @@ describe("PoliciesPage reconciled workflows (stubbed data source)", () => {
     ).toBeInTheDocument();
   });
 
-  it("requires explicit approval for AI-created drafts and passes revision on transitions", async () => {
-    const { dataSource } = createStubDataSource([AI_DRAFT_POLICY]);
-    const approveSpy = vi.spyOn(dataSource, "approvePolicy");
-    renderPoliciesRoute(dataSource);
+  it("recovers from 409 CONFLICT in detail and edit views via Reload Latest Policy", async () => {
+    let remote = { ...ACTIVE_FOCUS };
+    let firstPause = true;
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: /Suggested anime rule/i }),
-    );
-    expect(
-      await screen.findByText(/created by the AI Supervisor/i),
-    ).toBeInTheDocument();
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "Approve & Activate" }),
-    );
-    const dialog = screen.getByRole("alertdialog", {
-      name: "Confirm policy approval",
-    });
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: "Confirm Approval" }),
-    );
-
-    await waitFor(() => {
-      expect(approveSpy).toHaveBeenCalledWith(AI_DRAFT_POLICY.id, {
-        revision: 1,
-      });
-    });
-    expect(
-      await screen.findByText(
-        "Policy approved and offered to the browser extension.",
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("handles 409 CONFLICT with Reload Latest Policy recovery", async () => {
-    const { dataSource, policies } = createStubDataSource([ACTIVE_POLICY]);
-    const pauseMock = vi
-      .fn<PolicyDataSource["pausePolicy"]>()
-      .mockImplementationOnce(async () => {
-        // Simulate another client advancing revision to 5
-        policies[0].revision = 5;
-        policies[0].name = "Art study rule (remote)";
-        throw new ApiClientError(409, {
-          code: "CONFLICT",
-          message:
-            "The policy was changed since this revision. Reload it and try again.",
+    installFetchMock((req) => {
+      if (req.method === "GET" && req.url.startsWith(`${env.apiBaseUrl}/policies?`)) {
+        return jsonResponse({
+          data: [remote],
+          meta: { limit: 50, offset: 0, total: 1 },
         });
-      });
+      }
+      if (req.method === "GET" && req.url === `${env.apiBaseUrl}/policies/${remote.id}`) {
+        return jsonResponse({ data: remote });
+      }
+      if (req.method === "POST" && req.url === `${env.apiBaseUrl}/policies/${remote.id}/pause`) {
+        if (firstPause) {
+          firstPause = false;
+          remote = { ...remote, revision: 6, name: "Focus (updated elsewhere)" };
+          return jsonResponse(
+            {
+              error: {
+                code: "CONFLICT",
+                message:
+                  "The policy was changed since this revision. Reload it and try again.",
+              },
+            },
+            409,
+          );
+        }
+        return jsonResponse({ data: remote });
+      }
+      if (req.method === "PATCH" && req.url === `${env.apiBaseUrl}/policies/${remote.id}`) {
+        remote = { ...remote, revision: 8, name: "Focus (rev 8)" };
+        return jsonResponse(
+          {
+            error: {
+              code: "CONFLICT",
+              message: "Stale revision on edit.",
+            },
+          },
+          409,
+        );
+      }
+      throw new Error(`Unexpected request: ${req.method} ${req.url}`);
+    });
 
-    dataSource.pausePolicy = pauseMock;
-    renderPoliciesRoute(dataSource);
+    renderPoliciesRoute();
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: /Art study rule/i }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Focus\b/i }));
     fireEvent.click(await screen.findByRole("button", { name: "Pause" }));
 
-    expect(
-      await screen.findByText("Revision conflict (409)"),
-    ).toBeInTheDocument();
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "Reload Latest Policy" }),
-    );
+    expect(await screen.findByText("Conflict (409)")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reload Latest Policy" }));
     expect(
       await screen.findByRole("heading", {
         level: 2,
-        name: "Art study rule (remote)",
+        name: "Focus (updated elsewhere)",
       }),
+    ).toBeInTheDocument();
+
+    // Edit conflict recovery
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Policy Name"), {
+      target: { value: "My edit" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(await screen.findByText("Revision conflict (409)")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reload Latest Policy" }));
+    expect(await screen.findByDisplayValue("Focus (rev 8)")).toBeInTheDocument();
+  });
+
+  it("displays 422 VALIDATION_ERROR details and supports retry on list failure", async () => {
+    let listAttempt = 0;
+
+    installFetchMock((req) => {
+      if (req.method === "GET" && req.url.startsWith(`${env.apiBaseUrl}/policies?`)) {
+        const parsed = new URL(req.url);
+        if (!parsed.searchParams.get("status")) {
+          listAttempt += 1;
+          if (listAttempt === 1) {
+            return jsonResponse(
+              {
+                error: {
+                  code: "VALIDATION_ERROR",
+                  message: "The request is invalid.",
+                  details: [{ field: "limit", issue: "Must be between 1 and 100." }],
+                },
+              },
+              422,
+            );
+          }
+        }
+        return jsonResponse({
+          data: [ACTIVE_FOCUS],
+          meta: { limit: 50, offset: 0, total: 1 },
+        });
+      }
+      throw new Error(`Unexpected request: ${req.method} ${req.url}`);
+    });
+
+    renderPoliciesRoute();
+
+    expect(await screen.findByText("The request is invalid.")).toBeInTheDocument();
+    expect(screen.getByText("limit: Must be between 1 and 100.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("button", { name: /^Focus\b/i })).toBeInTheDocument();
+  });
+
+  it("warns when overlap check is incomplete because active policies exceed loaded limit", async () => {
+    installFetchMock((req) => {
+      if (req.method === "GET" && req.url.startsWith(`${env.apiBaseUrl}/policies?`)) {
+        const parsed = new URL(req.url);
+        const total = parsed.searchParams.get("status") === "active" ? 105 : 1;
+        return jsonResponse({
+          data: [ACTIVE_FOCUS],
+          meta: { limit: 100, offset: 0, total },
+        });
+      }
+      if (req.method === "GET" && req.url === `${env.apiBaseUrl}/policies/${ACTIVE_FOCUS.id}`) {
+        return jsonResponse({ data: ACTIVE_FOCUS });
+      }
+      throw new Error(`Unexpected request: ${req.method} ${req.url}`);
+    });
+
+    renderPoliciesRoute();
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Focus\b/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add Override" }));
+
+    expect(
+      await screen.findByText(/Could not verify all active policies for domain overlap/i),
     ).toBeInTheDocument();
   });
 
-  it("renders provisional single-domain override form with 5/15/30-min options and schema-pending notice", async () => {
-    const { dataSource } = createStubDataSource([ACTIVE_POLICY]);
-    renderPoliciesRoute(dataSource);
-
-    fireEvent.click(
-      await screen.findByRole("button", { name: /Art study rule/i }),
-    );
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Override (pending)" }),
-    );
-
-    const form = screen.getByRole("form", {
-      name: "Temporary domain override",
+  it("suppresses duplicate expiry refreshes within the same revision and expiry timestamp", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let detailFetches = 0;
+    const soonOverride = makeOverride({
+      expires_at: new Date(Date.now() + 200).toISOString(),
     });
-    expect(within(form).getByText("Schema pending")).toBeInTheDocument();
-    expect(
-      within(form).getByText(/does not affect other policies/i),
-    ).toBeInTheDocument();
+    const stuckPolicy: PolicyRecord = {
+      ...ACTIVE_FOCUS,
+      active_overrides: [soonOverride],
+    };
 
-    const durationSelect = within(form).getByLabelText("Duration (auto-expires)");
-    const options = within(durationSelect)
-      .getAllByRole("option")
-      .map((opt) => (opt as HTMLOptionElement).value);
-    expect(options).toEqual(["5", "15", "30"]);
-
-    fireEvent.change(within(form).getByLabelText("Reason (required)"), {
-      target: { value: "Reference check" },
+    installFetchMock((req) => {
+      if (req.method === "GET" && req.url.startsWith(`${env.apiBaseUrl}/policies?`)) {
+        return jsonResponse({
+          data: [stuckPolicy],
+          meta: { limit: 50, offset: 0, total: 1 },
+        });
+      }
+      if (req.method === "GET" && req.url === `${env.apiBaseUrl}/policies/${ACTIVE_FOCUS.id}`) {
+        detailFetches += 1;
+        return jsonResponse({ data: stuckPolicy });
+      }
+      throw new Error(`Unexpected request: ${req.method} ${req.url}`);
     });
-    fireEvent.change(durationSelect, { target: { value: "30" } });
-    fireEvent.click(
-      within(form).getByRole("button", { name: "Request Override" }),
-    );
 
-    expect(
-      await screen.findByText("Active domain overrides (provisional)"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/30 min.*Reference check/i),
-    ).toBeInTheDocument();
+    renderPoliciesRoute();
+    fireEvent.click(await screen.findByRole("button", { name: /^Focus\b/i }));
+    await screen.findByText("Active overrides (1)");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+
+    expect(detailFetches).toBe(2);
   });
 });
