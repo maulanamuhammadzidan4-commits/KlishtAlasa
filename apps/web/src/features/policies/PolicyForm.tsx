@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from "react";
-import { Info } from "lucide-react";
+import { AlertTriangle, Info, RefreshCw } from "lucide-react";
 
 import { ErrorAlert } from "@/components/layout";
 import { Badge } from "@/components/ui/badge";
@@ -8,14 +8,15 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { POLICY_CATEGORY_LABELS } from "@/features/policies/labels";
+import { POLICY_RULE_TYPE_LABELS } from "@/features/policies/labels";
 import {
-  POLICY_CATEGORIES,
+  POLICY_RULE_TYPES,
   type CreatePolicyDraftInput,
   type PolicyRecord,
-  type UpdatePolicyDraftInput,
+  type UpdatePolicyInput,
 } from "@/features/policies/provisional-contract";
 import {
+  doesEditChangeRule,
   MAX_POLICY_DESCRIPTION_LENGTH,
   MAX_POLICY_DOMAINS,
   MAX_POLICY_NAME_LENGTH,
@@ -24,6 +25,7 @@ import {
   type PolicyFormErrors,
   type PolicyFormValues,
 } from "@/features/policies/validation";
+import { ApiClientError } from "@/lib/api-client";
 
 export interface PolicyFormProps {
   mode: "create" | "edit";
@@ -31,15 +33,16 @@ export interface PolicyFormProps {
   isSubmitting: boolean;
   submitError: Error | null;
   onCreate: (payload: CreatePolicyDraftInput) => Promise<void>;
-  onUpdate: (policyId: string, payload: UpdatePolicyDraftInput) => Promise<void>;
+  onUpdate: (policyId: string, payload: UpdatePolicyInput) => Promise<void>;
+  onReloadPolicy?: (policyId: string) => Promise<void>;
   onCancel: () => void;
 }
 
 function toInitialValues(policy?: PolicyRecord): PolicyFormValues {
   return {
     name: policy?.name ?? "",
-    category: policy?.category ?? "social_media",
-    domainsText: policy?.domains.join("\n") ?? "",
+    ruleType: policy?.rule_type ?? "block_domains",
+    domainsText: policy?.rule_config.domains.join("\n") ?? "",
     description: policy?.description ?? "",
   };
 }
@@ -51,6 +54,7 @@ export function PolicyForm({
   submitError,
   onCreate,
   onUpdate,
+  onReloadPolicy,
   onCancel,
 }: PolicyFormProps) {
   const [values, setValues] = useState<PolicyFormValues>(() =>
@@ -62,6 +66,21 @@ export function PolicyForm({
     () => parseDomainsInput(values.domainsText),
     [values.domainsText],
   );
+
+  const isConflict =
+    submitError instanceof ApiClientError && submitError.status === 409;
+
+  const isEditingApprovedRule =
+    mode === "edit" &&
+    initialPolicy !== undefined &&
+    (initialPolicy.status === "active" || initialPolicy.status === "paused") &&
+    doesEditChangeRule(initialPolicy, values);
+
+  const isEditingApprovedMetadataOnly =
+    mode === "edit" &&
+    initialPolicy !== undefined &&
+    (initialPolicy.status === "active" || initialPolicy.status === "paused") &&
+    !isEditingApprovedRule;
 
   function updateField<K extends keyof PolicyFormValues>(
     field: K,
@@ -82,7 +101,14 @@ export function PolicyForm({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    const validation = validatePolicyForm(values, mode);
+    const validation =
+      mode === "create"
+        ? validatePolicyForm(values, { mode: "create" })
+        : validatePolicyForm(values, {
+            mode: "edit",
+            initialPolicy: initialPolicy as PolicyRecord,
+          });
+
     if (Object.keys(validation.errors).length > 0) {
       setErrors(validation.errors);
       return;
@@ -102,7 +128,44 @@ export function PolicyForm({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-3" noValidate>
-      <ErrorAlert error={submitError} className="px-3 py-2" />
+      {isConflict && initialPolicy && onReloadPolicy ? (
+        <div
+          role="alert"
+          className="space-y-2 rounded-md border border-warning-border bg-warning-surface p-2.5 text-xs text-warning-foreground"
+        >
+          <p className="font-medium">Revision conflict (409)</p>
+          <p className="text-[11px]">
+            This policy was changed since revision {initialPolicy.revision}.
+            Reload the latest version to review it before saving again.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={isSubmitting}
+            onClick={() => void onReloadPolicy(initialPolicy.id)}
+          >
+            <RefreshCw />
+            Reload Latest Policy
+          </Button>
+        </div>
+      ) : (
+        <ErrorAlert error={submitError} className="px-3 py-2" />
+      )}
+
+      {mode === "edit" && initialPolicy ? (
+        <p className="text-[11px] text-muted-foreground">
+          Editing revision{" "}
+          <span className="font-mono font-medium text-foreground">
+            {initialPolicy.revision}
+          </span>{" "}
+          (status:{" "}
+          <span className="font-medium text-foreground">
+            {initialPolicy.status}
+          </span>
+          )
+        </p>
+      ) : null}
 
       <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-2">
@@ -116,7 +179,7 @@ export function PolicyForm({
           name="name"
           value={values.name}
           onChange={(event) => updateField("name", event.target.value)}
-          placeholder="e.g. Study block: social feeds"
+          placeholder="e.g. Focus"
           aria-invalid={Boolean(errors.name)}
           disabled={isSubmitting}
           required
@@ -127,31 +190,31 @@ export function PolicyForm({
       </div>
 
       <div className="space-y-1.5">
-        <Label htmlFor="policy-category">Category</Label>
+        <Label htmlFor="policy-rule-type">Rule Type</Label>
         <Select
-          id="policy-category"
-          name="category"
-          value={values.category}
-          onChange={(event) => updateField("category", event.target.value)}
-          aria-invalid={Boolean(errors.category)}
+          id="policy-rule-type"
+          name="rule_type"
+          value={values.ruleType}
+          onChange={(event) => updateField("ruleType", event.target.value)}
+          aria-invalid={Boolean(errors.ruleType)}
           disabled={isSubmitting}
         >
-          {POLICY_CATEGORIES.map((category) => (
-            <option key={category} value={category}>
-              {POLICY_CATEGORY_LABELS[category]}
+          {POLICY_RULE_TYPES.map((ruleType) => (
+            <option key={ruleType} value={ruleType}>
+              {POLICY_RULE_TYPE_LABELS[ruleType]}
             </option>
           ))}
         </Select>
-        {errors.category ? (
+        {errors.ruleType ? (
           <p className="text-[11px] text-danger-foreground">
-            {errors.category}
+            {errors.ruleType}
           </p>
         ) : null}
       </div>
 
       <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-2">
-          <Label htmlFor="policy-domains">Target Domains</Label>
+          <Label htmlFor="policy-domains">Blocked Domains</Label>
           <span className="text-[10px] text-muted-foreground">
             {parsedPreview.domains.length}/{MAX_POLICY_DOMAINS}
           </span>
@@ -161,7 +224,7 @@ export function PolicyForm({
           name="domains"
           value={values.domainsText}
           onChange={(event) => updateField("domainsText", event.target.value)}
-          placeholder={"youtube.com\nx.com\npinterest.com"}
+          placeholder={"youtube.com\nx.com"}
           aria-invalid={Boolean(errors.domainsText)}
           disabled={isSubmitting}
           rows={4}
@@ -169,13 +232,29 @@ export function PolicyForm({
           required
         />
         <p className="text-[10px] text-muted-foreground">
-          Enter one domain per line or comma-separated. Lowercased with trailing
-          dots removed; <code>www.</code> is preserved as a distinct domain.
+          Bare hostnames, one per line or comma-separated. Lowercased with one
+          trailing dot removed; <code>www.</code> is preserved. Duplicates are
+          removed keeping order. Blocking a domain also covers its subdomains.
+          IDN/punycode conversion runs on the backend.
         </p>
+        {parsedPreview.deduplicatedCount > 0 ? (
+          <p className="text-[10px] text-muted-foreground">
+            {parsedPreview.deduplicatedCount} duplicate{" "}
+            {parsedPreview.deduplicatedCount === 1 ? "entry" : "entries"} will
+            be removed while keeping order.
+          </p>
+        ) : null}
         {parsedPreview.domains.length > 0 ? (
-          <div className="flex flex-wrap gap-1 pt-0.5" aria-label="Normalized domains">
+          <div
+            className="flex flex-wrap gap-1 pt-0.5"
+            aria-label="Normalized domains"
+          >
             {parsedPreview.domains.slice(0, 12).map((domain) => (
-              <Badge key={domain} variant="outline" className="font-mono text-[10px]">
+              <Badge
+                key={domain}
+                variant="outline"
+                className="font-mono text-[10px]"
+              >
                 {domain}
               </Badge>
             ))}
@@ -195,7 +274,7 @@ export function PolicyForm({
 
       <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-2">
-          <Label htmlFor="policy-description">Description / Rationale</Label>
+          <Label htmlFor="policy-description">Description</Label>
           <span className="text-[10px] text-muted-foreground">
             {values.description.trim().length}/{MAX_POLICY_DESCRIPTION_LENGTH}
           </span>
@@ -205,7 +284,7 @@ export function PolicyForm({
           name="description"
           value={values.description}
           onChange={(event) => updateField("description", event.target.value)}
-          placeholder="Optional note describing why this restriction exists..."
+          placeholder="Optional note explaining this policy..."
           aria-invalid={Boolean(errors.description)}
           disabled={isSubmitting}
           rows={3}
@@ -217,14 +296,38 @@ export function PolicyForm({
         ) : null}
       </div>
 
-      <div className="flex items-start gap-2 rounded-md border bg-muted/30 px-2.5 py-2 text-[11px] text-muted-foreground">
-        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-        <span>
-          {mode === "create"
-            ? "New policies are saved as drafts and are never enforced until you explicitly approve them."
-            : "Saving edits updates the policy definition. Review approval status before expecting extension changes."}
-        </span>
-      </div>
+      {isEditingApprovedRule ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-md border border-warning-border bg-warning-surface px-2.5 py-2 text-[11px] text-warning-foreground"
+        >
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
+            <strong>Rule change resets approval:</strong> saving changes to the
+            rule type or domains on{" "}
+            {initialPolicy.status === "active" ? "an active" : "a paused"}{" "}
+            policy returns it to <strong>Draft</strong>, clears its approval
+            timestamp, and stops offering it to the browser extension until you
+            approve it again.
+          </span>
+        </div>
+      ) : isEditingApprovedMetadataOnly ? (
+        <div className="flex items-start gap-2 rounded-md border bg-muted/30 px-2.5 py-2 text-[11px] text-muted-foreground">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
+            Editing only the name or description keeps this policy{" "}
+            <strong>{initialPolicy.status}</strong> and preserves its approval.
+          </span>
+        </div>
+      ) : (
+        <div className="flex items-start gap-2 rounded-md border bg-muted/30 px-2.5 py-2 text-[11px] text-muted-foreground">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
+            New policies are saved as <strong>Draft</strong> and are never
+            enforced until you explicitly approve them.
+          </span>
+        </div>
+      )}
 
       <div className="flex items-center justify-end gap-2 pt-2">
         <Button
@@ -243,7 +346,9 @@ export function PolicyForm({
               : "Saving..."
             : mode === "create"
               ? "Save Draft"
-              : "Save Changes"}
+              : isEditingApprovedRule
+                ? "Save & Return to Draft"
+                : "Save Changes"}
         </Button>
       </div>
     </form>

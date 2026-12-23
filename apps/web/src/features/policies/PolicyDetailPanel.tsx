@@ -1,44 +1,42 @@
 import { useState, type FormEvent } from "react";
 import {
-  Archive,
   CheckCircle2,
   Clock,
   Loader2,
   Pause,
   Pencil,
   Play,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
-  XCircle,
 } from "lucide-react";
 
 import { ErrorAlert } from "@/components/layout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
 import {
   formatPolicyTimestamp,
-  getPolicyEnforcementLabel,
-  isPolicyEnforced,
-  POLICY_CATEGORY_LABELS,
-  POLICY_ORIGIN_LABELS,
+  getPolicyDeliveryLabel,
+  POLICY_CREATOR_LABELS,
+  POLICY_RULE_TYPE_LABELS,
   POLICY_STATUS_LABELS,
 } from "@/features/policies/labels";
-import type {
-  CreatePolicyOverrideInput,
-  PolicyRecord,
+import {
+  OVERRIDE_DURATION_OPTIONS,
+  type PolicyRecord,
+  type ProvisionalCreateOverrideInput,
 } from "@/features/policies/provisional-contract";
 import { usePolicyQuery } from "@/features/policies/queries";
 import {
-  MAX_OVERRIDE_DURATION_MINUTES,
   MAX_OVERRIDE_REASON_LENGTH,
-  MIN_OVERRIDE_DURATION_MINUTES,
   validateOverrideForm,
   type OverrideFormErrors,
 } from "@/features/policies/validation";
+import { ApiClientError } from "@/lib/api-client";
 
 export interface PolicyDetailPanelProps {
   policyId: string;
@@ -46,18 +44,17 @@ export interface PolicyDetailPanelProps {
   actionError: Error | null;
   successMessage: string | null;
   onEdit: (policy: PolicyRecord) => void;
-  onApprove: (policyId: string) => Promise<boolean>;
-  onPause: (policyId: string) => Promise<boolean>;
-  onResume: (policyId: string) => Promise<boolean>;
+  onApprove: (policy: PolicyRecord) => Promise<boolean>;
+  onPause: (policy: PolicyRecord) => Promise<boolean>;
+  onResume: (policy: PolicyRecord) => Promise<boolean>;
   onCreateOverride: (
-    policyId: string,
-    payload: CreatePolicyOverrideInput,
+    policy: PolicyRecord,
+    payload: ProvisionalCreateOverrideInput,
   ) => Promise<boolean>;
-  onEndOverride: (policyId: string) => Promise<boolean>;
-  onArchive: (policyId: string) => Promise<boolean>;
+  onClearError: () => void;
 }
 
-type ActiveDialog = "none" | "approve" | "override" | "archive";
+type ActiveDialog = "none" | "approve" | "override";
 
 export function PolicyDetailPanel({
   policyId,
@@ -69,12 +66,12 @@ export function PolicyDetailPanel({
   onPause,
   onResume,
   onCreateOverride,
-  onEndOverride,
-  onArchive,
+  onClearError,
 }: PolicyDetailPanelProps) {
   const [dialog, setDialog] = useState<ActiveDialog>("none");
+  const [overrideDomain, setOverrideDomain] = useState("");
   const [overrideReason, setOverrideReason] = useState("");
-  const [overrideDuration, setOverrideDuration] = useState("30");
+  const [overrideDuration, setOverrideDuration] = useState("15");
   const [overrideErrors, setOverrideErrors] = useState<OverrideFormErrors>({});
 
   const { data, isLoading, isError, error, refetch } = usePolicyQuery(policyId);
@@ -105,23 +102,25 @@ export function PolicyDetailPanel({
     return null;
   }
 
-  const enforced = isPolicyEnforced(policy);
+  const isActive = policy.status === "active";
+  const isConflict =
+    actionError instanceof ApiClientError && actionError.status === 409;
+  const effectiveOverrideDomain =
+    overrideDomain && policy.rule_config.domains.includes(overrideDomain)
+      ? overrideDomain
+      : (policy.rule_config.domains[0] ?? "");
+
+  async function handleReload() {
+    onClearError();
+    setDialog("none");
+    await refetch();
+  }
 
   async function handleConfirmApprove() {
     if (!policy) {
       return;
     }
-    const ok = await onApprove(policy.id);
-    if (ok) {
-      setDialog("none");
-    }
-  }
-
-  async function handleConfirmArchive() {
-    if (!policy) {
-      return;
-    }
-    const ok = await onArchive(policy.id);
+    const ok = await onApprove(policy);
     if (ok) {
       setDialog("none");
     }
@@ -133,10 +132,14 @@ export function PolicyDetailPanel({
       return;
     }
 
-    const validation = validateOverrideForm({
-      reason: overrideReason,
-      durationMinutes: overrideDuration,
-    });
+    const validation = validateOverrideForm(
+      {
+        domain: effectiveOverrideDomain,
+        reason: overrideReason,
+        durationMinutes: overrideDuration,
+      },
+      policy.rule_config.domains,
+    );
     if (Object.keys(validation.errors).length > 0) {
       setOverrideErrors(validation.errors);
       return;
@@ -146,10 +149,10 @@ export function PolicyDetailPanel({
     if (!validation.payload) {
       return;
     }
-    const ok = await onCreateOverride(policy.id, validation.payload);
+    const ok = await onCreateOverride(policy, validation.payload);
     if (ok) {
       setOverrideReason("");
-      setOverrideDuration("30");
+      setOverrideDuration("15");
       setDialog("none");
     }
   }
@@ -158,17 +161,20 @@ export function PolicyDetailPanel({
     <div className="space-y-4">
       <div className="space-y-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          <Badge variant={enforced ? "default" : "outline"}>
+          <Badge variant={isActive ? "default" : "outline"}>
             {POLICY_STATUS_LABELS[policy.status]}
           </Badge>
+          <Badge variant="muted" className="font-mono text-[10px]">
+            rev {policy.revision}
+          </Badge>
           <Badge variant="secondary">
-            {POLICY_CATEGORY_LABELS[policy.category]}
+            {POLICY_RULE_TYPE_LABELS[policy.rule_type]}
           </Badge>
           <Badge variant="outline" className="gap-1">
-            {policy.origin === "ai_suggested" ? (
+            {policy.created_by === "ai" ? (
               <Sparkles className="h-3 w-3" />
             ) : null}
-            {POLICY_ORIGIN_LABELS[policy.origin]}
+            {POLICY_CREATOR_LABELS[policy.created_by]}
           </Badge>
         </div>
 
@@ -177,9 +183,9 @@ export function PolicyDetailPanel({
         </h2>
 
         <p className="text-[11px] font-medium text-muted-foreground">
-          Enforcement state:{" "}
+          Delivery state:{" "}
           <span className="text-foreground">
-            {getPolicyEnforcementLabel(policy)}
+            {getPolicyDeliveryLabel(policy)}
           </span>
         </p>
 
@@ -193,37 +199,30 @@ export function PolicyDetailPanel({
           role="note"
           className="rounded-md border border-warning-border bg-warning-surface px-3 py-2 text-[11px] text-warning-foreground"
         >
-          {policy.origin === "ai_suggested"
-            ? "This policy was suggested by the AI Supervisor. It is a draft and is never enforced unless you explicitly approve it."
-            : "This policy is a draft and is never enforced or distributed to the browser extension until approved."}
+          {policy.created_by === "ai"
+            ? "This policy was created by the AI Supervisor. It is a draft (not enforced) and requires explicit user approval before it is offered to the extension."
+            : "This policy is a draft (not enforced) and is not offered to the browser extension until approved."}
         </div>
       ) : null}
 
-      {policy.active_override ? (
+      {policy.provisional_overrides && policy.provisional_overrides.length > 0 ? (
         <div
           role="status"
           className="space-y-1.5 rounded-md border border-warning-border bg-warning-surface px-3 py-2.5 text-xs text-warning-foreground"
         >
           <div className="flex items-center gap-1.5 font-medium">
             <Clock className="h-3.5 w-3.5 shrink-0" />
-            <span>Temporary override active</span>
+            <span>Active domain overrides (provisional)</span>
           </div>
-          <p className="text-[11px]">Reason: {policy.active_override.reason}</p>
-          <p className="text-[11px]">
-            Expires: {formatPolicyTimestamp(policy.active_override.expires_at)}
-          </p>
-          <div className="pt-1">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={isBusy}
-              onClick={() => void onEndOverride(policy.id)}
-            >
-              <XCircle />
-              End Override
-            </Button>
-          </div>
+          <ul className="space-y-1 text-[11px]">
+            {policy.provisional_overrides.map((item) => (
+              <li key={`${item.domain}-${item.expires_at}`}>
+                <span className="font-mono font-medium">{item.domain}</span> (
+                {item.duration_minutes} min, expires{" "}
+                {formatPolicyTimestamp(item.expires_at)}) — {item.reason}
+              </li>
+            ))}
+          </ul>
         </div>
       ) : null}
 
@@ -231,11 +230,15 @@ export function PolicyDetailPanel({
 
       <div className="space-y-1.5">
         <h3 className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-          Domains ({policy.domains.length})
+          Blocked Domains ({policy.rule_config.domains.length})
         </h3>
         <div className="flex flex-wrap gap-1.5">
-          {policy.domains.map((domain) => (
-            <Badge key={domain} variant="outline" className="font-mono text-[11px]">
+          {policy.rule_config.domains.map((domain) => (
+            <Badge
+              key={domain}
+              variant="outline"
+              className="font-mono text-[11px]"
+            >
               {domain}
             </Badge>
           ))}
@@ -243,6 +246,16 @@ export function PolicyDetailPanel({
       </div>
 
       <dl className="grid grid-cols-2 gap-x-3 gap-y-2.5 text-xs">
+        <div>
+          <dt className="text-[11px] text-muted-foreground">Revision</dt>
+          <dd className="mt-0.5 font-mono font-medium">{policy.revision}</dd>
+        </div>
+        <div>
+          <dt className="text-[11px] text-muted-foreground">Rule Version</dt>
+          <dd className="mt-0.5 font-mono font-medium">
+            v{policy.rule_config_version}
+          </dd>
+        </div>
         <div>
           <dt className="text-[11px] text-muted-foreground">Approved At</dt>
           <dd className="mt-0.5 font-medium">
@@ -252,19 +265,7 @@ export function PolicyDetailPanel({
           </dd>
         </div>
         <div>
-          <dt className="text-[11px] text-muted-foreground">Paused At</dt>
-          <dd className="mt-0.5 font-medium">
-            {policy.paused_at ? formatPolicyTimestamp(policy.paused_at) : "—"}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-[11px] text-muted-foreground">Created</dt>
-          <dd className="mt-0.5 font-medium">
-            {formatPolicyTimestamp(policy.created_at)}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-[11px] text-muted-foreground">Updated</dt>
+          <dt className="text-[11px] text-muted-foreground">Updated At</dt>
           <dd className="mt-0.5 font-medium">
             {formatPolicyTimestamp(policy.updated_at)}
           </dd>
@@ -277,7 +278,30 @@ export function PolicyDetailPanel({
         </div>
       </dl>
 
-      <ErrorAlert error={actionError} className="px-3 py-2" />
+      {isConflict ? (
+        <div
+          role="alert"
+          className="space-y-2 rounded-md border border-warning-border bg-warning-surface px-3 py-2 text-xs text-warning-foreground"
+        >
+          <p className="font-medium">Revision conflict (409)</p>
+          <p className="text-[11px]">
+            This policy changed since revision {policy.revision}. Reload to view
+            the current rule before trying again.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={isBusy}
+            onClick={() => void handleReload()}
+          >
+            <RefreshCw />
+            Reload Latest Policy
+          </Button>
+        </div>
+      ) : (
+        <ErrorAlert error={actionError} className="px-3 py-2" />
+      )}
 
       {successMessage ? (
         <div
@@ -297,12 +321,15 @@ export function PolicyDetailPanel({
           aria-label="Confirm policy approval"
           className="space-y-2 rounded-md border border-warning-border bg-warning-surface p-2.5 text-warning-foreground"
         >
-          <p className="text-xs font-medium">Approve and activate this policy?</p>
+          <p className="text-xs font-medium">
+            Approve and offer this policy to the extension?
+          </p>
           <p className="text-[11px]">
-            Once approved, {policy.domains.length}{" "}
-            {policy.domains.length === 1 ? "domain" : "domains"} become eligible
-            for browser extension restriction. You can pause or override it at
-            any time.
+            Approving revision {policy.revision} makes{" "}
+            {policy.rule_config.domains.length}{" "}
+            {policy.rule_config.domains.length === 1 ? "domain" : "domains"}{" "}
+            active and offered to the browser extension. Editing the rule later
+            will return it to draft until re-approved.
           </p>
           <div className="flex items-center justify-end gap-2">
             <Button
@@ -328,17 +355,54 @@ export function PolicyDetailPanel({
       ) : dialog === "override" ? (
         <form
           onSubmit={handleSubmitOverride}
-          aria-label="Create temporary override"
+          aria-label="Temporary domain override"
           className="space-y-2.5 rounded-md border bg-muted/20 p-2.5"
           noValidate
         >
-          <p className="text-xs font-medium text-foreground">
-            Create Temporary Override
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-medium text-foreground">
+              Temporary Domain Override
+            </p>
+            <Badge variant="outline">Schema pending</Badge>
+          </div>
+
+          <p className="text-[11px] text-muted-foreground">
+            Scoped to one domain within this policy only, expires automatically,
+            and does not affect other policies. Final backend endpoint and
+            schema are pending confirmation.
           </p>
+
+          <div className="space-y-1">
+            <Label htmlFor="override-domain" className="text-[11px]">
+              Domain in this policy
+            </Label>
+            <Select
+              id="override-domain"
+              value={effectiveOverrideDomain}
+              onChange={(event) => {
+                setOverrideDomain(event.target.value);
+                setOverrideErrors((prev) => ({ ...prev, domain: undefined }));
+              }}
+              aria-invalid={Boolean(overrideErrors.domain)}
+              disabled={isBusy}
+            >
+              {policy.rule_config.domains.map((domain) => (
+                <option key={domain} value={domain}>
+                  {domain}
+                </option>
+              ))}
+            </Select>
+            {overrideErrors.domain ? (
+              <p className="text-[11px] text-danger-foreground">
+                {overrideErrors.domain}
+              </p>
+            ) : null}
+          </div>
+
           <div className="space-y-1">
             <div className="flex items-center justify-between gap-2">
               <Label htmlFor="override-reason" className="text-[11px]">
-                Reason
+                Reason (required)
               </Label>
               <span className="text-[10px] text-muted-foreground">
                 {overrideReason.trim().length}/{MAX_OVERRIDE_REASON_LENGTH}
@@ -351,7 +415,7 @@ export function PolicyDetailPanel({
                 setOverrideReason(event.target.value);
                 setOverrideErrors((prev) => ({ ...prev, reason: undefined }));
               }}
-              placeholder="e.g. Checking MEXT tutorial video on YouTube"
+              placeholder="e.g. Checking MEXT tutorial video"
               aria-invalid={Boolean(overrideErrors.reason)}
               disabled={isBusy}
               rows={2}
@@ -362,17 +426,13 @@ export function PolicyDetailPanel({
               </p>
             ) : null}
           </div>
+
           <div className="space-y-1">
             <Label htmlFor="override-duration" className="text-[11px]">
-              Duration (minutes, {MIN_OVERRIDE_DURATION_MINUTES}–
-              {MAX_OVERRIDE_DURATION_MINUTES})
+              Duration (auto-expires)
             </Label>
-            <Input
+            <Select
               id="override-duration"
-              type="number"
-              min={MIN_OVERRIDE_DURATION_MINUTES}
-              max={MAX_OVERRIDE_DURATION_MINUTES}
-              step={1}
               value={overrideDuration}
               onChange={(event) => {
                 setOverrideDuration(event.target.value);
@@ -383,13 +443,20 @@ export function PolicyDetailPanel({
               }}
               aria-invalid={Boolean(overrideErrors.durationMinutes)}
               disabled={isBusy}
-            />
+            >
+              {OVERRIDE_DURATION_OPTIONS.map((minutes) => (
+                <option key={minutes} value={String(minutes)}>
+                  {minutes} minutes
+                </option>
+              ))}
+            </Select>
             {overrideErrors.durationMinutes ? (
               <p className="text-[11px] text-danger-foreground">
                 {overrideErrors.durationMinutes}
               </p>
             ) : null}
           </div>
+
           <div className="flex items-center justify-end gap-2">
             <Button
               type="button"
@@ -404,120 +471,79 @@ export function PolicyDetailPanel({
               Cancel
             </Button>
             <Button type="submit" size="sm" disabled={isBusy}>
-              {isBusy ? "Applying..." : "Apply Override"}
+              {isBusy ? "Applying..." : "Request Override"}
             </Button>
           </div>
         </form>
-      ) : dialog === "archive" ? (
-        <div
-          role="alertdialog"
-          aria-label="Confirm policy archival"
-          className="space-y-2 rounded-md border border-danger-border bg-danger-surface p-2.5 text-danger-foreground"
-        >
-          <p className="text-xs font-medium">Archive this policy?</p>
-          <p className="text-[11px]">
-            Archived policies are removed from extension distribution and remain
-            read-only for audit history.
-          </p>
-          <div className="flex items-center justify-end gap-2">
+      ) : (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <Button
               type="button"
               variant="outline"
               size="sm"
               disabled={isBusy}
-              onClick={() => setDialog("none")}
+              onClick={() => onEdit(policy)}
             >
-              Cancel
+              <Pencil />
+              Edit
             </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              disabled={isBusy}
-              onClick={() => void handleConfirmArchive()}
-            >
-              {isBusy ? "Archiving..." : "Confirm Archive"}
-            </Button>
-          </div>
-        </div>
-      ) : policy.status === "archived" ? (
-        <p className="text-[11px] text-muted-foreground">
-          This policy is archived and cannot be enforced or edited.
-        </p>
-      ) : (
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={isBusy}
-            onClick={() => onEdit(policy)}
-          >
-            <Pencil />
-            Edit
-          </Button>
 
-          {policy.status === "draft" ? (
-            <Button
-              type="button"
-              size="sm"
-              disabled={isBusy}
-              onClick={() => setDialog("approve")}
-            >
-              <ShieldCheck />
-              Approve &amp; Activate
-            </Button>
-          ) : null}
-
-          {policy.status === "approved" ? (
-            <>
+            {policy.status === "draft" ? (
               <Button
                 type="button"
-                variant="outline"
                 size="sm"
                 disabled={isBusy}
-                onClick={() => void onPause(policy.id)}
+                onClick={() => setDialog("approve")}
               >
-                <Pause />
-                Pause
+                <ShieldCheck />
+                Approve &amp; Activate
               </Button>
-              {!policy.active_override ? (
+            ) : null}
+
+            {policy.status === "active" ? (
+              <>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
                   disabled={isBusy}
-                  onClick={() => setDialog("override")}
+                  onClick={() => void onPause(policy)}
+                >
+                  <Pause />
+                  Pause
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isBusy}
+                  onClick={() => {
+                    setOverrideDomain(policy.rule_config.domains[0] ?? "");
+                    setDialog("override");
+                  }}
                 >
                   <Clock />
-                  Override
+                  Override (pending)
                 </Button>
-              ) : null}
-            </>
-          ) : null}
+              </>
+            ) : null}
 
-          {policy.status === "paused" ? (
-            <Button
-              type="button"
-              size="sm"
-              disabled={isBusy}
-              onClick={() => void onResume(policy.id)}
-            >
-              <Play />
-              Resume
-            </Button>
-          ) : null}
-
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={isBusy}
-            onClick={() => setDialog("archive")}
-          >
-            <Archive />
-            Archive
-          </Button>
+            {policy.status === "paused" ? (
+              <Button
+                type="button"
+                size="sm"
+                disabled={isBusy}
+                onClick={() => void onResume(policy)}
+              >
+                <Play />
+                Resume
+              </Button>
+            ) : null}
+          </div>
+          <p className="text-right text-[10px] text-muted-foreground">
+            Archive and delete are not part of the M5 v1 backend contract.
+          </p>
         </div>
       )}
     </div>

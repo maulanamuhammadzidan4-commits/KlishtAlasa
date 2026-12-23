@@ -102,7 +102,7 @@ describe("KlishtAlasa frontend bootstrap", () => {
     expect(
       screen.getByRole("heading", { level: 1, name: "Policy Engine" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Policy Summary")).toBeInTheDocument();
+    expect(screen.getByText("Policy Overview")).toBeInTheDocument();
     expect(screen.getByText("Restriction Policies")).toBeInTheDocument();
   });
 

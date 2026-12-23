@@ -7,20 +7,16 @@ import {
 } from "@/components/layout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import {
-  getPolicyEnforcementLabel,
-  isPolicyEnforced,
-  POLICY_CATEGORY_LABELS,
-  POLICY_ORIGIN_LABELS,
+  getPolicyDeliveryLabel,
+  POLICY_CREATOR_LABELS,
+  POLICY_RULE_TYPE_LABELS,
   POLICY_STATUS_LABELS,
 } from "@/features/policies/labels";
 import {
-  POLICY_CATEGORIES,
   POLICY_STATUSES,
-  type PolicyCategory,
   type PolicyRecord,
   type PolicyStatus,
 } from "@/features/policies/provisional-contract";
@@ -33,16 +29,12 @@ export interface PolicyListPanelProps {
   offset: number;
   selectedPolicyId: string | null;
   statusFilter: PolicyStatus | "";
-  categoryFilter: PolicyCategory | "";
-  searchFilter: string;
   contractPending: boolean;
   isLoading: boolean;
   isFetching: boolean;
   isError: boolean;
   error: Error | null;
   onStatusFilterChange: (nextStatus: PolicyStatus | "") => void;
-  onCategoryFilterChange: (nextCategory: PolicyCategory | "") => void;
-  onSearchFilterChange: (nextSearch: string) => void;
   onClearFilters: () => void;
   onOffsetChange: (nextOffset: number) => void;
   onSelectPolicy: (policy: PolicyRecord) => void;
@@ -57,28 +49,24 @@ export function PolicyListPanel({
   offset,
   selectedPolicyId,
   statusFilter,
-  categoryFilter,
-  searchFilter,
   contractPending,
   isLoading,
   isFetching,
   isError,
   error,
   onStatusFilterChange,
-  onCategoryFilterChange,
-  onSearchFilterChange,
   onClearFilters,
   onOffsetChange,
   onSelectPolicy,
   onCreateNew,
   onRetry,
 }: PolicyListPanelProps) {
-  const hasFilters = Boolean(statusFilter || categoryFilter || searchFilter);
+  const hasFilters = Boolean(statusFilter);
 
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-        <div className="space-y-1">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div className="w-48 space-y-1">
           <Label htmlFor="policy-status-filter" className="text-[11px]">
             Status
           </Label>
@@ -98,46 +86,17 @@ export function PolicyListPanel({
           </Select>
         </div>
 
-        <div className="space-y-1">
-          <Label htmlFor="policy-category-filter" className="text-[11px]">
-            Category
-          </Label>
-          <Select
-            id="policy-category-filter"
-            value={categoryFilter}
-            onChange={(event) =>
-              onCategoryFilterChange(event.target.value as PolicyCategory | "")
-            }
+        {hasFilters ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={onClearFilters}
           >
-            <option value="">All categories</option>
-            {POLICY_CATEGORIES.map((category) => (
-              <option key={category} value={category}>
-                {POLICY_CATEGORY_LABELS[category]}
-              </option>
-            ))}
-          </Select>
-        </div>
-
-        <div className="space-y-1">
-          <Label htmlFor="policy-search-filter" className="text-[11px]">
-            Search name or domain
-          </Label>
-          <Input
-            id="policy-search-filter"
-            value={searchFilter}
-            onChange={(event) => onSearchFilterChange(event.target.value)}
-            placeholder="e.g. youtube.com"
-          />
-        </div>
-      </div>
-
-      {hasFilters ? (
-        <div className="flex justify-end">
-          <Button type="button" variant="ghost" size="sm" onClick={onClearFilters}>
-            Clear filters
+            Clear filter
           </Button>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
 
       {isLoading ? (
         <div className="flex items-center gap-2 py-8 text-xs text-muted-foreground">
@@ -156,17 +115,17 @@ export function PolicyListPanel({
             icon={<Shield className="h-5 w-5" />}
             title={
               contractPending
-                ? "No policies loaded (API contract pending)"
+                ? "No policies loaded (awaiting final backend contract)"
                 : hasFilters
-                  ? "No policies match the current filters"
+                  ? "No policies match the selected status"
                   : "No policies created yet"
             }
             description={
               contractPending
-                ? "The M5 backend contract has not been committed yet. You can open the New Draft form to preview validation and workflow structure."
+                ? "Live requests remain disabled while the backend finalizes the override contract. Open New Draft Policy to inspect validation and workflow copy."
                 : hasFilters
-                  ? "Adjust your status, category, or search filter to see other policies."
-                  : "Create a draft policy to define domain-level browser restrictions. Drafts are never enforced until you explicitly approve them."
+                  ? "Change or clear the status filter to see other policies."
+                  : "Create a draft policy to define blocked domains. Drafts are never enforced until explicitly approved."
             }
           />
           <div className="flex justify-center">
@@ -185,7 +144,7 @@ export function PolicyListPanel({
           <ul className="space-y-2" aria-label="Policies">
             {policies.map((policy) => {
               const isSelected = policy.id === selectedPolicyId;
-              const enforced = isPolicyEnforced(policy);
+              const isActive = policy.status === "active";
 
               return (
                 <li key={policy.id}>
@@ -206,26 +165,27 @@ export function PolicyListPanel({
                           <span className="truncate text-xs font-semibold text-foreground">
                             {policy.name}
                           </span>
-                          <Badge
-                            variant={enforced ? "default" : "outline"}
-                          >
+                          <Badge variant={isActive ? "default" : "outline"}>
                             {POLICY_STATUS_LABELS[policy.status]}
                           </Badge>
-                          <Badge variant="secondary">
-                            {POLICY_CATEGORY_LABELS[policy.category]}
+                          <Badge variant="muted" className="font-mono text-[10px]">
+                            rev {policy.revision}
                           </Badge>
-                          {policy.origin === "ai_suggested" ? (
+                          <Badge variant="secondary">
+                            {POLICY_RULE_TYPE_LABELS[policy.rule_type]}
+                          </Badge>
+                          {policy.created_by === "ai" ? (
                             <Badge variant="outline" className="gap-1">
                               <Sparkles className="h-3 w-3" />
-                              {POLICY_ORIGIN_LABELS[policy.origin]}
+                              {POLICY_CREATOR_LABELS[policy.created_by]}
                             </Badge>
                           ) : null}
                         </div>
 
                         <p className="font-mono text-[11px] text-muted-foreground">
-                          {policy.domains.slice(0, 4).join(", ")}
-                          {policy.domains.length > 4
-                            ? ` +${policy.domains.length - 4} more`
+                          {policy.rule_config.domains.slice(0, 4).join(", ")}
+                          {policy.rule_config.domains.length > 4
+                            ? ` +${policy.rule_config.domains.length - 4} more`
                             : ""}
                         </p>
                       </div>
@@ -233,14 +193,12 @@ export function PolicyListPanel({
                       <span
                         className={cn(
                           "shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium",
-                          enforced
+                          isActive
                             ? "border-success-border bg-success-surface text-success-foreground"
-                            : policy.active_override
-                              ? "border-warning-border bg-warning-surface text-warning-foreground"
-                              : "border-border bg-muted text-muted-foreground",
+                            : "border-border bg-muted text-muted-foreground",
                         )}
                       >
-                        {getPolicyEnforcementLabel(policy)}
+                        {getPolicyDeliveryLabel(policy)}
                       </span>
                     </div>
                   </button>
