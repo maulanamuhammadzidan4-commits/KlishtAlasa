@@ -7,6 +7,7 @@ import {
   DashboardPage,
   GoalsPage,
   NotFoundPage,
+  PoliciesPage,
   ProgressPage,
   SchedulePage,
 } from "@/pages";
@@ -31,6 +32,10 @@ export const appRoutes: RouteObject[] = [
       {
         path: "progress",
         element: <ProgressPage />,
+      },
+      {
+        path: "policies",
+        element: <PoliciesPage />,
       },
       {
         path: "schedule",

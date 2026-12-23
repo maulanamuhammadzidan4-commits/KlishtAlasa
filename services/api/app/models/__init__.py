@@ -10,6 +10,14 @@ from app.models.activity import (
 from app.models.conversation import Conversation, ConversationMessage
 from app.models.domain_override import DomainClassificationOverride
 from app.models.goal import Goal, GoalCategory, GoalStatus
+from app.models.policy import (
+    AuditEvent,
+    Policy,
+    PolicyCreator,
+    PolicyOverride,
+    PolicyRuleType,
+    PolicyStatus,
+)
 from app.models.recommendation import Recommendation, RecommendationKind, RecommendationStatus
 from app.models.source import DocumentChunk, SourceDocument, SourceStatus
 
@@ -18,6 +26,7 @@ __all__ = [
     "ActivityCategory",
     "ActivityEvent",
     "ActivitySource",
+    "AuditEvent",
     "ClassificationSource",
     "Conversation",
     "ConversationMessage",
@@ -26,6 +35,11 @@ __all__ = [
     "Goal",
     "GoalCategory",
     "GoalStatus",
+    "Policy",
+    "PolicyCreator",
+    "PolicyOverride",
+    "PolicyRuleType",
+    "PolicyStatus",
     "Recommendation",
     "RecommendationKind",
     "RecommendationStatus",

@@ -50,6 +50,13 @@ curl http://127.0.0.1:8000/api/v1/health
 # {"data":{"status":"ok","service":"KlishtAlasa API","version":"0.1.0"}}
 ```
 
+The policy API is a local-first, single-user MVP and policy write endpoints do not
+implement per-user authentication or authorization. Do not bind Uvicorn to
+`0.0.0.0`, expose port 8000 through a firewall/NAT tunnel, or deploy this API
+as a shared/multi-user service. CORS is a browser-origin safeguard, not
+authentication. For the extension endpoints, a separately configured bearer token,
+loopback Host allowlist, and Origin allowlist remain required.
+
 Interactive OpenAPI docs: <http://127.0.0.1:8000/docs>
 
 ## Test
