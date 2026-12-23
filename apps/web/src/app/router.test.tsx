@@ -35,6 +35,10 @@ describe("KlishtAlasa frontend bootstrap", () => {
     expect(
       screen.getByRole("link", { name: "Progress Tracker" }),
     ).toHaveAttribute("href", "/progress");
+    expect(screen.getByRole("link", { name: "Policies" })).toHaveAttribute(
+      "href",
+      "/policies",
+    );
     expect(
       screen.getByRole("link", { name: "AI Supervisor" }),
     ).toHaveAttribute("href", "/chat");
@@ -90,6 +94,16 @@ describe("KlishtAlasa frontend bootstrap", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Progress Summary")).toBeInTheDocument();
     expect(screen.getByText("Achievement History")).toBeInTheDocument();
+  });
+
+  it("renders the Policies route", () => {
+    renderRoute("/policies");
+
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Policy Engine" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Policy Summary")).toBeInTheDocument();
+    expect(screen.getByText("Restriction Policies")).toBeInTheDocument();
   });
 
   it("renders the AI Supervisor chat route", () => {
