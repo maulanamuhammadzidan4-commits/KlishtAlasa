@@ -48,28 +48,61 @@ export type OverrideFormErrors = Partial<
  */
 export function normalizeDomainInput(raw: string): string {
   const trimmed = raw.trim().toLowerCase();
-  return trimmed.endsWith(".") ? trimmed.slice(0, -1) : trimmed;
+  const withoutTrailingDot = trimmed.endsWith(".")
+    ? trimmed.slice(0, -1)
+    : trimmed;
+  if (
+    !withoutTrailingDot ||
+    Array.from(withoutTrailingDot).every(
+      (character) => (character.codePointAt(0) ?? 0) <= 0x7f,
+    )
+  ) {
+    return withoutTrailingDot;
+  }
+  if (
+    withoutTrailingDot.includes("://") ||
+    withoutTrailingDot.includes("/") ||
+    withoutTrailingDot.includes("?") ||
+    withoutTrailingDot.includes("#") ||
+    withoutTrailingDot.includes("%") ||
+    withoutTrailingDot.includes(":") ||
+    withoutTrailingDot.includes("@") ||
+    withoutTrailingDot.includes("*") ||
+    /\s/.test(withoutTrailingDot)
+  ) {
+    return withoutTrailingDot;
+  }
+
+  try {
+    const parsed = new URL(`http://${withoutTrailingDot}`);
+    return parsed.hostname.toLowerCase().replace(/\.$/, "");
+  } catch {
+    return withoutTrailingDot;
+  }
 }
 
 const DOMAIN_LABEL_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 export function isValidDomain(domain: string): boolean {
-  if (!domain || domain.length > MAX_DOMAIN_LENGTH) {
+  const normalized = normalizeDomainInput(domain);
+  if (!normalized || normalized.length > MAX_DOMAIN_LENGTH) {
     return false;
   }
   if (
-    domain.includes("://") ||
-    domain.includes("/") ||
-    domain.includes("?") ||
-    domain.includes("#") ||
-    domain.includes(":") ||
-    domain.includes("*") ||
-    /\s/.test(domain)
+    normalized.includes("://") ||
+    normalized.includes("/") ||
+    normalized.includes("?") ||
+    normalized.includes("#") ||
+    normalized.includes("%") ||
+    normalized.includes(":") ||
+    normalized.includes("@") ||
+    normalized.includes("*") ||
+    /\s/.test(normalized)
   ) {
     return false;
   }
 
-  const labels = domain.split(".");
+  const labels = normalized.split(".");
   if (labels.length < 2) {
     return false;
   }
@@ -181,11 +214,51 @@ export function findOverlappingActivePolicies(
       domain.endsWith(`.${normalized}`),
     );
     if (coveredSubdomains.length > 0) {
-      overlaps.push({
-        policy: other,
-        kind: "subdomain",
-        subdomains: coveredSubdomains,
-      });
+      const overriddenSubdomains: string[] = [];
+      const blockingSubdomains: string[] = [];
+      let matchingOverrideExpiresAt: string | undefined;
+
+      for (const subdomain of coveredSubdomains) {
+        const coveringOverride = other.active_overrides
+          .filter(
+            (item) =>
+              isOverrideLive(item, nowMs) &&
+              isDomainCoveredBy(subdomain, [normalizeDomainInput(item.domain)]),
+          )
+          .sort(
+            (left, right) =>
+              Date.parse(left.expires_at) - Date.parse(right.expires_at),
+          )[0];
+
+        if (coveringOverride) {
+          overriddenSubdomains.push(subdomain);
+          if (
+            matchingOverrideExpiresAt === undefined ||
+            Date.parse(coveringOverride.expires_at) <
+              Date.parse(matchingOverrideExpiresAt)
+          ) {
+            matchingOverrideExpiresAt = coveringOverride.expires_at;
+          }
+        } else {
+          blockingSubdomains.push(subdomain);
+        }
+      }
+
+      if (overriddenSubdomains.length > 0) {
+        overlaps.push({
+          policy: other,
+          kind: "overridden",
+          subdomains: overriddenSubdomains,
+          matchingOverrideExpiresAt,
+        });
+      }
+      if (blockingSubdomains.length > 0) {
+        overlaps.push({
+          policy: other,
+          kind: "subdomain",
+          subdomains: blockingSubdomains,
+        });
+      }
     }
   }
 

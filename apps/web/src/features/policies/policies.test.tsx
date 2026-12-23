@@ -17,6 +17,7 @@ import {
   findOverlappingActivePolicies,
   isDomainCoveredBy,
   isOverrideLive,
+  isValidDomain,
   normalizeDomainInput,
   parseDomainsInput,
   validateOverrideForm,
@@ -167,6 +168,42 @@ describe("M5 final contract validation & overlap helpers", () => {
     expect(normalizeDomainInput("example.com..")).toBe("example.com.");
   });
 
+  it("normalizes Unicode IDNs to punycode and detects Unicode/punycode duplicates", () => {
+    expect(normalizeDomainInput("  Bücher.Example.  ")).toBe(
+      "xn--bcher-kva.example",
+    );
+    expect(normalizeDomainInput("XN--BCHER-KVA.EXAMPLE")).toBe(
+      "xn--bcher-kva.example",
+    );
+
+    const parsed = parseDomainsInput(
+      "Bücher.Example, xn--bcher-kva.example, WWW.Example.Org.",
+    );
+    expect(parsed.domains).toEqual([
+      "xn--bcher-kva.example",
+      "www.example.org",
+    ]);
+    expect(parsed.deduplicatedCount).toBe(1);
+    expect(parsed.invalidEntries).toEqual([]);
+  });
+
+  it("rejects malformed IDNs and preserves existing invalid-domain rejection", () => {
+    for (const domain of [
+      "ex ample.example",
+      "-bad.example",
+      "bad-.example",
+      "bad..example",
+      "bad%2eexample",
+      "http://bücher.example",
+      "bücher.example:443",
+      "127.0.0.1",
+      "localhost",
+      "*.bücher.example",
+    ]) {
+      expect(isValidDomain(normalizeDomainInput(domain))).toBe(false);
+    }
+  });
+
   it("deduplicates preserving order and rejects IPv4, localhost, schemes, and wildcards", () => {
     const parsed = parseDomainsInput(
       "YouTube.com., https://bad.com, 127.0.0.1, localhost, *.x.com, youtube.com, pinterest.com",
@@ -306,6 +343,112 @@ describe("M5 final contract validation & overlap helpers", () => {
       ["Policy B", "blocking"],
       ["Policy C", "overridden"],
       ["Policy D", "subdomain"],
+    ]);
+  });
+
+  it("handles exact and subdomain overlap states, expiry, and independent policy blocks", () => {
+    const now = Date.parse("2026-12-23T02:05:00Z");
+    const exactBlocking = makePolicy({
+      id: "exact-block",
+      name: "Exact Block",
+      status: "active",
+      rule_config: { domains: ["youtube.com"] },
+    });
+    const exactOverridden = makePolicy({
+      id: "exact-overridden",
+      name: "Exact Overridden",
+      status: "active",
+      rule_config: { domains: ["youtube.com"] },
+      active_overrides: [
+        makeOverride({
+          domain: "youtube.com",
+          expires_at: "2026-12-23T02:20:00Z",
+        }),
+      ],
+    });
+    const subdomainBlocking = makePolicy({
+      id: "sub-block",
+      name: "Subdomain Block",
+      status: "active",
+      rule_config: { domains: ["m.youtube.com"] },
+    });
+    const subdomainOverridden = makePolicy({
+      id: "sub-overridden",
+      name: "Subdomain Overridden",
+      status: "active",
+      rule_config: { domains: ["m.youtube.com"] },
+      active_overrides: [
+        makeOverride({
+          domain: "youtube.com",
+          expires_at: "2026-12-23T02:25:00Z",
+        }),
+      ],
+    });
+    const expiredOverride = makePolicy({
+      id: "expired",
+      name: "Expired Override",
+      status: "active",
+      rule_config: { domains: ["youtube.com"] },
+      active_overrides: [
+        makeOverride({
+          domain: "youtube.com",
+          expires_at: "2026-12-23T02:04:59Z",
+        }),
+      ],
+    });
+
+    expect(
+      findOverlappingActivePolicies(
+        ACTIVE_FOCUS.id,
+        "youtube.com",
+        [exactBlocking],
+        now,
+      ).map((item) => item.kind),
+    ).toEqual(["blocking"]);
+    expect(
+      findOverlappingActivePolicies(
+        ACTIVE_FOCUS.id,
+        "youtube.com",
+        [exactOverridden],
+        now,
+      ).map((item) => [item.kind, item.matchingOverrideExpiresAt]),
+    ).toEqual([["overridden", "2026-12-23T02:20:00Z"]]);
+    expect(
+      findOverlappingActivePolicies(
+        ACTIVE_FOCUS.id,
+        "youtube.com",
+        [subdomainBlocking],
+        now,
+      ).map((item) => [item.kind, item.subdomains]),
+    ).toEqual([["subdomain", ["m.youtube.com"]]]);
+    expect(
+      findOverlappingActivePolicies(
+        ACTIVE_FOCUS.id,
+        "youtube.com",
+        [subdomainOverridden],
+        now,
+      ).map((item) => [item.kind, item.subdomains, item.matchingOverrideExpiresAt]),
+    ).toEqual([
+      ["overridden", ["m.youtube.com"], "2026-12-23T02:25:00Z"],
+    ]);
+    expect(
+      findOverlappingActivePolicies(
+        ACTIVE_FOCUS.id,
+        "youtube.com",
+        [expiredOverride],
+        now,
+      ).map((item) => item.kind),
+    ).toEqual(["blocking"]);
+    expect(
+      findOverlappingActivePolicies(
+        ACTIVE_FOCUS.id,
+        "youtube.com",
+        [exactOverridden, exactBlocking],
+        now,
+      ).map((item) => [item.policy.name, item.kind]),
+    ).toEqual([
+      ["Exact Overridden", "overridden"],
+      ["Exact Block", "blocking"],
     ]);
   });
 });
@@ -621,7 +764,7 @@ describe("PoliciesPage real API integration (mocked HTTP)", () => {
   });
 
   it("refetches the policy automatically when an active override expires", async () => {
-    const shortExpiryMs = Date.now() + 800;
+    const shortExpiryMs = Date.now() + 2000;
     const expiringOverride = makeOverride({
       id: "eeee1111-1111-4111-8111-111111111111",
       domain: "youtube.com",
@@ -660,7 +803,7 @@ describe("PoliciesPage real API integration (mocked HTTP)", () => {
         expect(detailFetches).toBeGreaterThanOrEqual(2);
         expect(screen.queryByText("Active overrides (1)")).toBeNull();
       },
-      { timeout: 2500 },
+      { timeout: 3500 },
     );
   });
 

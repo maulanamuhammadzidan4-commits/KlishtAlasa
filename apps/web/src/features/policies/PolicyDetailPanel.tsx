@@ -106,9 +106,24 @@ function OverlapWarningList({
               </>
             ) : overlap.kind === "overridden" ? (
               <>
-                <strong>{overlap.policy.name}</strong> also covers{" "}
-                <code className="font-mono">{domain}</code> (currently
-                overridden until{" "}
+                <strong>{overlap.policy.name}</strong>{" "}
+                {overlap.subdomains ? (
+                  <>
+                    currently exempts{" "}
+                    {(overlap.subdomains ?? []).map((sub, idx) => (
+                      <span key={sub}>
+                        {idx > 0 ? ", " : ""}
+                        <code className="font-mono">{sub}</code>
+                      </span>
+                    ))}
+                  </>
+                ) : (
+                  <>
+                    also covers{" "}
+                    <code className="font-mono">{domain}</code>
+                  </>
+                )}{" "}
+                (currently overridden until{" "}
                 {formatPolicyTimestamp(
                   overlap.matchingOverrideExpiresAt ?? null,
                 )}
